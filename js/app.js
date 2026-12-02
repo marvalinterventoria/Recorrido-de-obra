@@ -56,6 +56,18 @@
     asigScope: 'General'
   };
 
+  function createTowerSpecDraft(index1Based) {
+    return {
+      nombre: 'Torre ' + index1Based,
+      pisoInicial: 1,
+      cantidadPisos: 12,
+      aptosPorPiso: 4,
+      inicioConsecutivo: 1,
+      modoPiso1: 'todos',
+      aptosPiso1Activos: ['101', '102', '103', '104']
+    };
+  }
+
   function createDefaultNewProjDraft() {
     const acts = (window.APP_CONFIG && window.APP_CONFIG.DEFAULT_ACTIVIDADES || []).slice();
     const asig = {};
@@ -67,13 +79,41 @@
       incluirTorreInicial: true,
       torreNombre: 'Torre 1',
       cantidadTorresIniciales: 1,
+      modoTorres: 'iguales', // 'iguales' | 'diferentes'
       pisoInicial: 1,
       cantidadPisos: 12,
       aptosPorPiso: 4,
       inicioConsecutivo: 1,
       modoPiso1: 'todos', // 'todos' | 'excluir_todo' | 'seleccionar'
-      aptosPiso1Activos: ['101', '102', '103', '104']
+      aptosPiso1Activos: ['101', '102', '103', '104'],
+      torresIndividuales: [createTowerSpecDraft(1), createTowerSpecDraft(2)]
     };
+  }
+
+  function ensureIndividualTowersCount(d) {
+    const n = Math.max(1, Math.min(20, Number(d.cantidadTorresIniciales) || 1));
+    d.cantidadTorresIniciales = n;
+    if (!Array.isArray(d.torresIndividuales)) d.torresIndividuales = [];
+    while (d.torresIndividuales.length < n) {
+      const nextIdx = d.torresIndividuales.length + 1;
+      const base = d.torresIndividuales[d.torresIndividuales.length - 1];
+      if (base) {
+        d.torresIndividuales.push({
+          nombre: 'Torre ' + nextIdx,
+          pisoInicial: base.pisoInicial,
+          cantidadPisos: base.cantidadPisos,
+          aptosPorPiso: base.aptosPorPiso,
+          inicioConsecutivo: base.inicioConsecutivo,
+          modoPiso1: base.modoPiso1,
+          aptosPiso1Activos: (base.aptosPiso1Activos || []).slice()
+        });
+      } else {
+        d.torresIndividuales.push(createTowerSpecDraft(nextIdx));
+      }
+    }
+    if (d.torresIndividuales.length > n) {
+      d.torresIndividuales.length = n;
+    }
   }
 
   function esc(str) {
@@ -177,19 +217,39 @@
     }
 
     const tabs = [
-      { id: 'recorrido', label: '1. Recorrido' },
+      {
+        id: 'recorrido',
+        label: '1. Recorrido',
+        shortLabel: 'Recorrido',
+        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>'
+      },
       {
         id: 'pendientes',
         label: '2. Pendientes',
-        badge: pendCount > 0 ? (vencCount > 0 ? `${pendCount} (${vencCount} venc.)` : String(pendCount)) : ''
+        shortLabel: 'Pendientes',
+        badge: pendCount > 0 ? String(pendCount) : '',
+        badgeTitle: vencCount > 0 ? `${pendCount} pendientes (${vencCount} vencidos)` : `${pendCount} pendientes`,
+        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
       },
-      { id: 'estadisticas', label: '3. Estadísticas y Matriz' },
-      { id: 'config', label: '4. Configuración' }
+      {
+        id: 'estadisticas',
+        label: '3. Estadísticas y Matriz',
+        shortLabel: 'Avance',
+        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>'
+      },
+      {
+        id: 'config',
+        label: '4. Configuración',
+        shortLabel: 'Config',
+        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
+      }
     ];
 
     el.innerHTML = tabs.map(t => `
-      <button class="tab-btn ${st.activeTab === t.id ? 'active' : ''}" data-action="switch-tab" data-tab="${t.id}">
-        ${esc(t.label)}
+      <button class="tab-btn ${st.activeTab === t.id ? 'active' : ''}" data-action="switch-tab" data-tab="${t.id}" ${t.badgeTitle ? `title="${esc(t.badgeTitle)}"` : ''}>
+        <span class="tab-icon">${t.icon}</span>
+        <span class="tab-label-desktop">${esc(t.label)}</span>
+        <span class="tab-label-mobile">${esc(t.shortLabel)}</span>
         ${t.badge ? `<span class="tab-counter">${esc(t.badge)}</span>` : ''}
       </button>
     `).join('');
@@ -461,9 +521,9 @@
                   data-action="quick-rate" data-act="${esc(act)}" data-estado="N/A">
                   — N/A
                 </button>
-                <button class="btn btn-sm" title="Calificar agregando comentario o foto"
+                <button class="btn btn-sm btn-note-extra" title="Calificar agregando comentario o foto"
                   data-action="open-drawer" data-act="${esc(act)}" data-estado="Realizado">
-                  + Nota/Foto
+                  + Nota / Foto
                 </button>
               </div>
             ` : ''}
@@ -678,7 +738,52 @@
         ${!filtrados.length ? `
           <div class="empty-state">No hay pendientes abiertos con los filtros seleccionados.</div>
         ` : `
-          <div class="table-scroll">
+          <!-- Tarjetas optimizadas para celular -->
+          <div class="pend-mobile-list">
+            ${filtrados.map(item => `
+              <div class="pend-m-card ${item.vencido ? 'is-venc' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                  <div>
+                    <strong style="font-size:14.5px;color:var(--primary-dark)">${esc(item.torre)} · Piso ${esc(item.piso)} · Apto ${esc(item.apto)}</strong>
+                    <div style="font-weight:700;margin-top:2px">${esc(item.actividad)}</div>
+                  </div>
+                  ${item.vencido
+                    ? `<span class="st-pill Vencido">Vencido (${item.diasAtraso} d)</span>`
+                    : `<span class="st-pill Pendiente">Pendiente</span>`}
+                </div>
+                <div style="font-size:12px;color:var(--muted);margin-top:5px">
+                  Contratista: <b>${esc(item.contratista)}</b> · Compromiso: <b>${esc(formatDisplayDate(item.fechaCompromiso))}</b> · Abierto: ${item.diasAbierto} d
+                </div>
+                ${item.comentario ? `<div style="margin-top:6px;padding:6px 8px;background:#f8fafc;border-radius:6px;font-size:13px">${esc(item.comentario).replace(/\n/g, '<br>')}</div>` : ''}
+                ${renderPhotoThumbs(item.fotos, false)}
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px">
+                  ${st.editMode ? `
+                    <button class="btn btn-sm" style="flex:1;background:var(--ok-bg);color:var(--ok-text);border-color:var(--ok-border)"
+                      data-action="close-pending-now"
+                      data-apto="${esc(item.aptoId)}"
+                      data-act="${esc(item.actividad)}"
+                      data-contr="${esc(item.contratista)}">
+                      ✓ Marcar Realizado
+                    </button>
+                  ` : ''}
+                  <button class="btn btn-sm" data-action="go-to-apto-from-list"
+                    data-torre="${esc(item.torre)}"
+                    data-piso="${esc(item.piso)}"
+                    data-apto="${esc(item.aptoId)}">
+                    Ir al apto
+                  </button>
+                  <button class="btn btn-sm" data-action="open-history"
+                    data-apto="${esc(item.aptoId)}"
+                    data-act="${esc(item.actividad)}">
+                    Historial
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Tabla amplia para escritorio -->
+          <div class="table-scroll pend-desktop-table">
             <table class="data-table">
               <thead>
                 <tr>
@@ -1122,39 +1227,24 @@
 
   function renderConfigNuevoProyecto() {
     const d = ui.newProj;
-    const piso1Candidates = buildPiso1AptosList(d.aptosPorPiso, d.inicioConsecutivo);
-    const prev = calcularPreviewTorre(d);
-    const numTorres = Math.max(1, Number(d.cantidadTorresIniciales) || 1);
+    const numTorres = Math.max(1, Math.min(20, Number(d.cantidadTorresIniciales) || 1));
+    const usarDiferentes = numTorres > 1 && d.modoTorres === 'diferentes';
 
-    return `
-      <div class="card">
-        <h3 class="card-title" style="margin-bottom:12px">Crear Nuevo Proyecto</h3>
+    if (usarDiferentes) {
+      ensureIndividualTowersCount(d);
+    }
 
-        <div class="form-grid">
-          <div class="field-group">
-            <label>Nombre del Proyecto *</label>
-            <input type="text" id="np-nombre" placeholder="Ej: Reserva del Parque" value="${esc(d.nombre)}">
-          </div>
-          <div class="field-group">
-            <label>¿Cuántas torres deseas crear ahora?</label>
-            <select id="np-num-torres">
-              <option value="1" ${numTorres === 1 ? 'selected' : ''}>1 sola torre (puedes agregar más después)</option>
-              <option value="2" ${numTorres === 2 ? 'selected' : ''}>2 torres iguales (Torre 1 y Torre 2)</option>
-              <option value="3" ${numTorres === 3 ? 'selected' : ''}>3 torres iguales (Torre 1 a 3)</option>
-              <option value="4" ${numTorres === 4 ? 'selected' : ''}>4 torres iguales (Torre 1 a 4)</option>
-              <option value="5" ${numTorres === 5 ? 'selected' : ''}>5 torres iguales (Torre 1 a 5)</option>
-            </select>
-          </div>
-          ${numTorres === 1 ? `
-            <div class="field-group">
-              <label>Nombre de la Torre inicial</label>
-              <input type="text" id="np-torre-nombre" placeholder="Ej: Torre 1 o Torre C" value="${esc(d.torreNombre)}">
-            </div>
-          ` : ''}
-        </div>
+    let specHtml = '';
+    let previewHtml = '';
 
-        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0">
-        <h4 style="margin:0 0 10px;color:var(--primary-dark)">Especificación de Pisos y Apartamentos</h4>
+    if (!usarDiferentes) {
+      const piso1Candidates = buildPiso1AptosList(d.aptosPorPiso, d.inicioConsecutivo);
+      const prev = calcularPreviewTorre(d);
+
+      specHtml = `
+        <h4 style="margin:0 0 10px;color:var(--primary-dark)">
+          Especificación de Pisos y Apartamentos ${numTorres > 1 ? '(Aplicada por igual a las ' + numTorres + ' torres)' : ''}
+        </h4>
 
         <div class="form-grid">
           <div class="field-group">
@@ -1187,7 +1277,7 @@
 
           ${d.modoPiso1 === 'seleccionar' ? `
             <div style="background:#f8fafc;padding:10px;border-radius:8px;border:1px solid var(--border);margin-bottom:10px">
-              <div style="font-size:12px;font-weight:700;margin-bottom:6px">Marca los apartamentos del Piso 1 que SÍ entran a revisión (los desmarcados quedan descartados):</div>
+              <div style="font-size:12px;font-weight:700;margin-bottom:6px">Marca los apartamentos del Piso 1 que SÍ entran a revisión:</div>
               <div style="display:flex;flex-wrap:wrap;gap:10px">
                 ${piso1Candidates.map(ap => `
                   <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;background:#fff;padding:4px 10px;border-radius:6px;border:1px solid var(--border)">
@@ -1199,10 +1289,126 @@
             </div>
           ` : ''}
         ` : ''}
+      `;
 
+      previewHtml = `
         <div style="background:var(--primary-soft);padding:9px 12px;border-radius:8px;font-size:12.5px;margin-bottom:14px">
-          Vista previa: Se crearán <b>${numTorres} torre(s)</b> · <b>${prev.pisosIncluidos} pisos con vivienda</b> por torre · <b>${prev.totalActivos * numTorres} apartamentos activos</b> en total (numeración ej. ${d.pisoInicial}${String(d.inicioConsecutivo).padStart(2, '0')} al ${d.cantidadPisos}${String(Number(d.inicioConsecutivo) + Number(d.aptosPorPiso) - 1).padStart(2, '0')}).
+          Vista previa: Se crearán <b>${numTorres} torre(s)</b> · <b>${prev.pisosIncluidos} pisos con vivienda</b> por torre · <b>${prev.totalActivos * numTorres} apartamentos activos</b> en total (ej. ${d.pisoInicial}${String(d.inicioConsecutivo).padStart(2, '0')} al ${d.cantidadPisos}${String(Number(d.inicioConsecutivo) + Number(d.aptosPorPiso) - 1).padStart(2, '0')}).
         </div>
+      `;
+    } else {
+      let sumaTotalAptos = 0;
+      const bloquesTorres = d.torresIndividuales.map((tItem, idx) => {
+        const p1List = buildPiso1AptosList(tItem.aptosPorPiso, tItem.inicioConsecutivo);
+        const pTorre = calcularPreviewTorre(tItem);
+        sumaTotalAptos += pTorre.totalActivos;
+
+        return `
+          <div class="tower-cfg-card">
+            <div class="tower-cfg-head">
+              <strong style="font-size:14px;color:var(--primary-dark)">Configuración Torre #${idx + 1} (${pTorre.totalActivos} aptos activos)</strong>
+              ${idx > 0 ? `
+                <button type="button" class="btn btn-sm" data-action="np-copy-prev-tower" data-idx="${idx}">
+                  Copiar datos de Torre #${idx}
+                </button>
+              ` : ''}
+            </div>
+
+            <div class="form-grid">
+              <div class="field-group">
+                <label>Nombre de esta Torre *</label>
+                <input type="text" class="npt-nombre" data-idx="${idx}" placeholder="Ej: Torre ${idx + 1}" value="${esc(tItem.nombre)}">
+              </div>
+              <div class="field-group">
+                <label>Piso inicial</label>
+                <input type="number" min="1" max="99" class="npt-piso-ini" data-idx="${idx}" value="${tItem.pisoInicial}">
+              </div>
+              <div class="field-group">
+                <label>Piso final (Cant. pisos)</label>
+                <input type="number" min="1" max="99" class="npt-pisos" data-idx="${idx}" value="${tItem.cantidadPisos}">
+              </div>
+              <div class="field-group">
+                <label>Aptos por piso</label>
+                <input type="number" min="1" max="99" class="npt-aptos-piso" data-idx="${idx}" value="${tItem.aptosPorPiso}">
+              </div>
+              <div class="field-group">
+                <label>Inicia consecutivo en</label>
+                <input type="number" min="1" max="99" class="npt-consec-ini" data-idx="${idx}" value="${tItem.inicioConsecutivo}">
+              </div>
+            </div>
+
+            ${Number(tItem.pisoInicial) === 1 ? `
+              <div class="field-group" style="margin-bottom:8px">
+                <label>Primer Piso (${esc(tItem.nombre || 'Torre ' + (idx + 1))})</label>
+                <select class="npt-modo-piso1" data-idx="${idx}">
+                  <option value="todos" ${tItem.modoPiso1 === 'todos' ? 'selected' : ''}>Todos los aptos del piso 1 son vivienda</option>
+                  <option value="excluir_todo" ${tItem.modoPiso1 === 'excluir_todo' ? 'selected' : ''}>Descartar TODO el primer piso</option>
+                  <option value="seleccionar" ${tItem.modoPiso1 === 'seleccionar' ? 'selected' : ''}>Seleccionar cuáles aptos del piso 1 SÍ aplican</option>
+                </select>
+              </div>
+
+              ${tItem.modoPiso1 === 'seleccionar' ? `
+                <div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border)">
+                  <div style="font-size:11.5px;font-weight:700;margin-bottom:6px">Aptos activos en Piso 1 de ${esc(tItem.nombre || 'Torre ' + (idx + 1))}:</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:8px">
+                    ${p1List.map(ap => `
+                      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;border-radius:6px;border:1px solid var(--border)">
+                        <input type="checkbox" class="npt-piso1-check" data-idx="${idx}" value="${esc(ap)}" ${(tItem.aptosPiso1Activos || []).includes(ap) ? 'checked' : ''}>
+                        Apto ${esc(ap)}
+                      </label>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      specHtml = `
+        <h4 style="margin:0 0 10px;color:var(--primary-dark)">Especificación Independiente por Torre (${numTorres} torres)</h4>
+        ${bloquesTorres}
+      `;
+
+      previewHtml = `
+        <div style="background:var(--primary-soft);padding:9px 12px;border-radius:8px;font-size:12.5px;margin-bottom:14px">
+          Vista previa total: Se crearán <b>${numTorres} torres con configuración propia</b> sumando <b>${sumaTotalAptos} apartamentos activos</b>.
+        </div>
+      `;
+    }
+
+    return `
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:12px">Crear Nuevo Proyecto</h3>
+
+        <div class="form-grid">
+          <div class="field-group">
+            <label>Nombre del Proyecto *</label>
+            <input type="text" id="np-nombre" placeholder="Ej: Reserva del Parque" value="${esc(d.nombre)}">
+          </div>
+          <div class="field-group">
+            <label>Cantidad de torres a crear ahora</label>
+            <input type="number" min="1" max="20" id="np-num-torres" value="${numTorres}" title="Puedes empezar con 1 y agregar más torres después">
+          </div>
+          ${numTorres === 1 ? `
+            <div class="field-group">
+              <label>Nombre de la Torre inicial</label>
+              <input type="text" id="np-torre-nombre" placeholder="Ej: Torre 1 o Torre C" value="${esc(d.torreNombre)}">
+            </div>
+          ` : `
+            <div class="field-group">
+              <label>¿Las torres son iguales o diferentes?</label>
+              <select id="np-modo-torres">
+                <option value="iguales" ${d.modoTorres === 'iguales' ? 'selected' : ''}>Todas las torres son iguales</option>
+                <option value="diferentes" ${d.modoTorres === 'diferentes' ? 'selected' : ''}>Tienen configuraciones diferentes</option>
+              </select>
+            </div>
+          `}
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0">
+        ${specHtml}
+        ${previewHtml}
 
         <hr style="border:0;border-top:1px solid var(--border);margin:14px 0">
         <h4 style="margin:0 0 6px;color:var(--primary-dark)">Conjunto de Actividades y Contratistas Asignados (Opcional)</h4>
@@ -1210,7 +1416,7 @@
 
         <div style="display:flex;gap:8px;margin-bottom:10px">
           <input type="text" id="np-nueva-act" placeholder="Agregar otra actividad (ej: Estuco, Pintura, Carpintería)...">
-          <button class="btn" data-action="np-add-act">+ Agregar actividad</button>
+          <button class="btn" data-action="np-add-act">+ Agregar</button>
         </div>
 
         <div class="table-scroll" style="margin-bottom:14px">
@@ -1696,6 +1902,10 @@
     const d = ui.newProj;
     const nom = document.getElementById('np-nombre');
     if (nom) d.nombre = nom.value;
+    const numT = document.getElementById('np-num-torres');
+    if (numT) d.cantidadTorresIniciales = Math.max(1, Math.min(20, Number(numT.value) || 1));
+    const modoT = document.getElementById('np-modo-torres');
+    if (modoT) d.modoTorres = modoT.value;
     const tNom = document.getElementById('np-torre-nombre');
     if (tNom) d.torreNombre = tNom.value;
     const pIni = document.getElementById('np-piso-ini');
@@ -1706,6 +1916,31 @@
     if (xPiso) d.aptosPorPiso = Math.max(1, Number(xPiso.value) || 1);
     const cIni = document.getElementById('np-consec-ini');
     if (cIni) d.inicioConsecutivo = Math.max(1, Number(cIni.value) || 1);
+
+    // Sincronizar bloques individuales de torres cuando aplica
+    document.querySelectorAll('.npt-nombre').forEach(inp => {
+      const idx = Number(inp.dataset.idx);
+      if (d.torresIndividuales[idx]) d.torresIndividuales[idx].nombre = inp.value;
+    });
+    document.querySelectorAll('.npt-piso-ini').forEach(inp => {
+      const idx = Number(inp.dataset.idx);
+      if (d.torresIndividuales[idx]) d.torresIndividuales[idx].pisoInicial = Math.max(1, Number(inp.value) || 1);
+    });
+    document.querySelectorAll('.npt-pisos').forEach(inp => {
+      const idx = Number(inp.dataset.idx);
+      if (d.torresIndividuales[idx]) {
+        const ini = d.torresIndividuales[idx].pisoInicial || 1;
+        d.torresIndividuales[idx].cantidadPisos = Math.max(ini, Number(inp.value) || 1);
+      }
+    });
+    document.querySelectorAll('.npt-aptos-piso').forEach(inp => {
+      const idx = Number(inp.dataset.idx);
+      if (d.torresIndividuales[idx]) d.torresIndividuales[idx].aptosPorPiso = Math.max(1, Number(inp.value) || 1);
+    });
+    document.querySelectorAll('.npt-consec-ini').forEach(inp => {
+      const idx = Number(inp.dataset.idx);
+      if (d.torresIndividuales[idx]) d.torresIndividuales[idx].inicioConsecutivo = Math.max(1, Number(inp.value) || 1);
+    });
 
     document.querySelectorAll('.np-contr-input').forEach(inp => {
       const act = inp.dataset.act;
@@ -2091,6 +2326,24 @@
           break;
         }
 
+        case 'np-copy-prev-tower': {
+          syncNewProjDraftFromInputs();
+          const idx = Number(btn.dataset.idx);
+          const prevT = ui.newProj.torresIndividuales[idx - 1];
+          const curT = ui.newProj.torresIndividuales[idx];
+          if (prevT && curT) {
+            curT.pisoInicial = prevT.pisoInicial;
+            curT.cantidadPisos = prevT.cantidadPisos;
+            curT.aptosPorPiso = prevT.aptosPorPiso;
+            curT.inicioConsecutivo = prevT.inicioConsecutivo;
+            curT.modoPiso1 = prevT.modoPiso1;
+            curT.aptosPiso1Activos = (prevT.aptosPiso1Activos || []).slice();
+            renderMain();
+            showToast('Configuración copiada de ' + (prevT.nombre || 'la torre anterior'));
+          }
+          break;
+        }
+
         case 'submit-create-project': {
           syncNewProjDraftFromInputs();
           const d = ui.newProj;
@@ -2098,22 +2351,48 @@
             alert('Ingresa el nombre del proyecto.');
             return;
           }
+
+          const nTorres = Math.max(1, Math.min(20, Number(d.cantidadTorresIniciales) || 1));
+          const torresPayload = [];
+
+          if (nTorres > 1 && d.modoTorres === 'diferentes') {
+            ensureIndividualTowersCount(d);
+            const seenNames = new Set();
+            for (let i = 0; i < nTorres; i++) {
+              const tItem = d.torresIndividuales[i];
+              const cleanName = (tItem.nombre || '').trim() || ('Torre ' + (i + 1));
+              const key = cleanName.toLowerCase();
+              if (seenNames.has(key)) {
+                alert('Cada torre debe tener un nombre distinto. Nombre repetido: ' + cleanName);
+                return;
+              }
+              seenNames.add(key);
+              torresPayload.push({
+                nombre: cleanName,
+                pisoInicial: tItem.pisoInicial,
+                cantidadPisos: tItem.cantidadPisos,
+                aptosPorPiso: tItem.aptosPorPiso,
+                inicioConsecutivo: tItem.inicioConsecutivo,
+                modoPiso1: tItem.modoPiso1,
+                aptosPiso1Activos: tItem.aptosPiso1Activos
+              });
+            }
+          } else {
+            for (let i = 1; i <= nTorres; i++) {
+              torresPayload.push({
+                nombre: nTorres === 1 ? (d.torreNombre.trim() || 'Torre 1') : ('Torre ' + i),
+                pisoInicial: d.pisoInicial,
+                cantidadPisos: d.cantidadPisos,
+                aptosPorPiso: d.aptosPorPiso,
+                inicioConsecutivo: d.inicioConsecutivo,
+                modoPiso1: d.modoPiso1,
+                aptosPiso1Activos: d.aptosPiso1Activos
+              });
+            }
+          }
+
           btn.disabled = true;
           btn.textContent = 'Creando proyecto...';
-
-          const nTorres = Math.max(1, Number(d.cantidadTorresIniciales) || 1);
-          const torresPayload = [];
-          for (let i = 1; i <= nTorres; i++) {
-            torresPayload.push({
-              nombre: nTorres === 1 ? (d.torreNombre.trim() || 'Torre 1') : ('Torre ' + i),
-              pisoInicial: d.pisoInicial,
-              cantidadPisos: d.cantidadPisos,
-              aptosPorPiso: d.aptosPorPiso,
-              inicioConsecutivo: d.inicioConsecutivo,
-              modoPiso1: d.modoPiso1,
-              aptosPiso1Activos: d.aptosPiso1Activos
-            });
-          }
 
           const res = await Api.createProject({
             nombre: d.nombre.trim(),
@@ -2331,13 +2610,13 @@
     }
 
     // Controles reactivos en Configuración -> Nuevo Proyecto
-    if (['np-num-torres', 'np-piso-ini', 'np-pisos', 'np-aptos-piso', 'np-consec-ini', 'np-modo-piso1'].includes(t.id)) {
+    if (['np-num-torres', 'np-modo-torres', 'np-piso-ini', 'np-pisos', 'np-aptos-piso', 'np-consec-ini', 'np-modo-piso1'].includes(t.id)) {
       syncNewProjDraftFromInputs();
-      if (t.id === 'np-num-torres') ui.newProj.cantidadTorresIniciales = Number(t.value) || 1;
       if (t.id === 'np-modo-piso1') ui.newProj.modoPiso1 = t.value;
       if (t.id === 'np-aptos-piso' || t.id === 'np-consec-ini') {
         ui.newProj.aptosPiso1Activos = buildPiso1AptosList(ui.newProj.aptosPorPiso, ui.newProj.inicioConsecutivo);
       }
+      ensureIndividualTowersCount(ui.newProj);
       renderMain();
       return;
     }
@@ -2345,6 +2624,34 @@
     if (t.classList.contains('np-piso1-check')) {
       syncNewProjDraftFromInputs();
       ui.newProj.aptosPiso1Activos = [...document.querySelectorAll('.np-piso1-check:checked')].map(c => c.value);
+      renderMain();
+      return;
+    }
+
+    // Controles reactivos por torre individual (cuando modoTorres === 'diferentes')
+    if (t.classList.contains('npt-piso-ini') || t.classList.contains('npt-pisos') ||
+        t.classList.contains('npt-aptos-piso') || t.classList.contains('npt-consec-ini') ||
+        t.classList.contains('npt-modo-piso1') || t.classList.contains('npt-nombre')) {
+      syncNewProjDraftFromInputs();
+      const idx = Number(t.dataset.idx);
+      const tItem = ui.newProj.torresIndividuales[idx];
+      if (tItem) {
+        if (t.classList.contains('npt-modo-piso1')) tItem.modoPiso1 = t.value;
+        if (t.classList.contains('npt-aptos-piso') || t.classList.contains('npt-consec-ini')) {
+          tItem.aptosPiso1Activos = buildPiso1AptosList(tItem.aptosPorPiso, tItem.inicioConsecutivo);
+        }
+      }
+      renderMain();
+      return;
+    }
+
+    if (t.classList.contains('npt-piso1-check')) {
+      syncNewProjDraftFromInputs();
+      const idx = Number(t.dataset.idx);
+      const tItem = ui.newProj.torresIndividuales[idx];
+      if (tItem) {
+        tItem.aptosPiso1Activos = [...document.querySelectorAll(`.npt-piso1-check[data-idx="${idx}"]:checked`)].map(c => c.value);
+      }
       renderMain();
       return;
     }

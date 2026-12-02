@@ -1,4 +1,4 @@
-const CACHE_NAME = 'recorrido-obra-v2';
+const CACHE_NAME = 'recorrido-obra-v3';
 const ASSETS = [
   './',
   './index.html',
