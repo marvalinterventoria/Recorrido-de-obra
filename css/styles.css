@@ -121,7 +121,7 @@ button, input, select, textarea {
   cursor: pointer;
 }
 
-/* Pestañas principales */
+/* Pestañas principales (Arriba en escritorio, Barra inferior fija en móvil) */
 .nav-tabs {
   background: #fff;
   border-bottom: 1px solid var(--border);
@@ -142,6 +142,11 @@ button, input, select, textarea {
   border-bottom: 3px solid transparent;
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  position: relative;
 }
 
 .tab-btn.active {
@@ -150,14 +155,25 @@ button, input, select, textarea {
   background: #f8fbff;
 }
 
+.tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tab-label-mobile {
+  display: none;
+}
+
 .tab-counter {
   display: inline-block;
-  margin-left: 5px;
+  margin-left: 4px;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;
   background: var(--venc-bg);
   color: var(--venc-text);
+  font-weight: 700;
 }
 
 /* Contenedor principal */
@@ -710,13 +726,185 @@ table.matrix-table td.mx-cell:hover {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
 }
 
-@media (max-width: 640px) {
-  .q-btn {
-    flex: 1 1 auto;
-    min-width: 78px;
-    padding: 8px 8px;
+/* Bloques de configuración por torre individual */
+.tower-cfg-card {
+  background: #f8fbff;
+  border: 1px solid #c6dcff;
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.tower-cfg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* Tarjetas de pendientes optimizadas para móvil */
+.pend-mobile-list {
+  display: none;
+}
+
+.pend-m-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--pend-border);
+  border-radius: var(--radius);
+  padding: 11px 12px;
+  margin-bottom: 10px;
+  background: #fff;
+}
+
+.pend-m-card.is-venc {
+  border-left-color: var(--venc-border);
+}
+
+/* ==========================================================================
+ * VISTA MÓVIL (Uso principal en campo con una mano)
+ * ========================================================================== */
+@media (max-width: 768px) {
+  .topbar {
+    padding: 8px 10px;
+    gap: 6px;
   }
+
+  .brand-title {
+    font-size: 14px;
+  }
+
+  /* Barra de pestañas fija en la parte inferior */
   .nav-tabs {
-    top: 82px;
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 70;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    overflow: visible;
+    border-bottom: 0;
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -4px 16px rgba(10, 37, 64, 0.12);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .tab-btn {
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 4px 8px;
+    font-size: 11px;
+    border-bottom: 0;
+    border-top: 3px solid transparent;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .tab-btn.active {
+    border-bottom-color: transparent;
+    border-top-color: var(--primary);
+    background: #f4f8ff;
+  }
+
+  .tab-label-desktop {
+    display: none;
+  }
+
+  .tab-label-mobile {
+    display: block;
+    line-height: 1.15;
+  }
+
+  .tab-counter {
+    position: absolute;
+    top: 3px;
+    right: 10%;
+    margin-left: 0;
+    padding: 0 5px;
+    font-size: 10px;
+    line-height: 15px;
+  }
+
+  /* Espacio inferior para que la barra fija nunca tape botones ni tarjetas */
+  .container {
+    padding: 10px 10px calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .toast-container {
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    right: 12px;
+  }
+
+  /* Evitar auto-zoom molesto en iPhone / Android al tocar campos */
+  input[type="text"],
+  input[type="number"],
+  input[type="password"],
+  input[type="date"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  .filter-bar {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 9px 10px;
+  }
+
+  .apto-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .apto-nav-btns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  /* Botonera táctil amplia para calificar rápido con el pulgar */
+  .act-top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .act-info {
+    flex: 1 1 auto;
+  }
+
+  .state-btns {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    width: 100%;
+  }
+
+  .q-btn {
+    min-width: 0;
+    min-height: 42px;
+    padding: 9px 4px;
+    font-size: 12.5px;
+  }
+
+  .state-btns .btn-note-extra {
+    grid-column: 1 / -1;
+    min-height: 34px;
+  }
+
+  .kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* En móvil mostrar tarjetas verticales de pendientes en lugar de tabla ancha */
+  .pend-desktop-table {
+    display: none;
+  }
+
+  .pend-mobile-list {
+    display: block;
   }
 }
