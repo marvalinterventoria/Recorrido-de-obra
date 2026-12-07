@@ -15,7 +15,7 @@
   const ui = {
     // Recorrido: selectores desplegables de pisos, aptos y filtro de actividades
     floorGridOpen: false,
-    aptoGridOpen: false,
+    aptoGridOpen: localStorage.getItem('ro_apto_grid_open') === '1',
     actFocusOpen: false,
     focusedActivities: [], // [] = Todas las actividades; ['Enchape'] = Solo esa(s)
     multiSelectMode: false,
@@ -223,8 +223,8 @@
       : `<span class="badge badge-read">Lectura</span>`;
 
     const connBadge = local
-      ? `<span class="badge badge-local" data-action="open-conn-modal" title="Haz clic para conectar con Google Sheets">Modo Local</span>`
-      : `<button class="btn btn-sm" data-action="open-conn-modal">Conexión</button>`;
+      ? `<span class="badge badge-local" title="Ejecutando en almacenamiento local del navegador">Modo Local</span>`
+      : '';
 
     const authBtn = st.editMode
       ? `<button class="btn btn-sm" data-action="logout-edit">Bloquear</button>`
@@ -419,8 +419,7 @@
         <div class="card empty-state">
           <p style="color:var(--venc-text);font-weight:700">${esc(st.error)}</p>
           <div style="display:flex;gap:8px;justify-content:center;margin-top:10px">
-            <button class="btn btn-primary" data-action="refresh-data">Reintentar</button>
-            <button class="btn" data-action="open-conn-modal">Revisar URL de Google Apps Script</button>
+            <button class="btn btn-primary" data-action="refresh-data">Reintentar conexión</button>
           </div>
         </div>
       `;
@@ -586,9 +585,10 @@
           </div>
           ${ui.multiSelectMode && selCount > 0 ? `
             <div style="display:flex;flex-wrap:wrap;gap:6px">
-              <button class="btn btn-sm" style="background:var(--ok-bg);color:var(--ok-text);border-color:var(--ok-border)" data-action="batch-apply" data-estado="Realizado">✓ Marcar Realizado (${selCount})</button>
-              <button class="btn btn-sm" style="background:var(--pend-bg);color:var(--pend-text);border-color:var(--pend-border)" data-action="open-batch-pendiente">! Marcar Pendiente (${selCount})</button>
-              <button class="btn btn-sm" style="background:var(--na-bg);color:var(--na-text);border-color:var(--na-border)" data-action="batch-apply" data-estado="N/A">— Marcar N/A (${selCount})</button>
+              <button class="btn btn-sm" style="background:var(--ok-bg);color:var(--ok-text);border-color:var(--ok-border)" data-action="batch-apply" data-estado="Realizado">✓ Realizado (${selCount})</button>
+              <button class="btn btn-sm" style="background:var(--pend-bg);color:var(--pend-text);border-color:var(--pend-border)" data-action="open-batch-pendiente">! Pendiente (${selCount})</button>
+              <button class="btn btn-sm" style="background:var(--na-bg);color:var(--na-text);border-color:var(--na-border)" data-action="batch-apply" data-estado="N/A">— N/A (${selCount})</button>
+              <button class="btn btn-sm" data-action="batch-clear-state">✕ Desmarcar (${selCount})</button>
             </div>
           ` : ''}
         </div>
@@ -670,19 +670,22 @@
             ${st.editMode ? `
               <div class="state-btns">
                 <button class="q-btn realizado ${vig && vig.estado === 'Realizado' ? 'active' : ''}"
-                  data-action="quick-rate" data-act="${esc(act)}" data-estado="Realizado">
+                  data-action="quick-rate" data-act="${esc(act)}" data-estado="Realizado"
+                  title="${vig && vig.estado === 'Realizado' ? 'Toca de nuevo para deseleccionar' : 'Marcar Realizado'}">
                   ✓ Realizado
                 </button>
-                <button class="q-btn pendiente ${vig && vig.estado === 'Pendiente' ? 'active' : ''}"
-                  data-action="open-drawer" data-act="${esc(act)}" data-estado="Pendiente">
+                <button class="q-btn pendiente ${(vig && vig.estado === 'Pendiente') || (isDrawerOpen && ui.drawerTargetState === 'Pendiente') ? 'active' : ''}"
+                  data-action="toggle-pendiente-btn" data-act="${esc(act)}"
+                  title="${vig && vig.estado === 'Pendiente' ? 'Toca de nuevo para deseleccionar' : 'Marcar Pendiente'}">
                   ! Pendiente
                 </button>
                 <button class="q-btn na ${vig && vig.estado === 'N/A' ? 'active' : ''}"
-                  data-action="quick-rate" data-act="${esc(act)}" data-estado="N/A">
+                  data-action="quick-rate" data-act="${esc(act)}" data-estado="N/A"
+                  title="${vig && vig.estado === 'N/A' ? 'Toca de nuevo para deseleccionar' : 'Marcar N/A'}">
                   — N/A
                 </button>
-                <button class="btn btn-sm btn-note-extra" title="Calificar agregando comentario o foto"
-                  data-action="open-drawer" data-act="${esc(act)}" data-estado="Realizado">
+                <button class="btn btn-sm btn-note-extra" title="Agregar o editar comentario y fotos"
+                  data-action="open-drawer" data-act="${esc(act)}" data-estado="${esc(vig ? vig.estado : 'Realizado')}">
                   + Nota / Foto
                 </button>
               </div>
@@ -1831,10 +1834,9 @@
       return `
         <div class="card empty-state">
           <h3 style="margin-top:0;color:var(--primary-dark)">Configuración protegida por contraseña</h3>
-          <p>En modo lectura puedes consultar recorridos, pendientes y estadísticas de todos los proyectos.<br>Para crear proyectos, agregar torres o asignar contratistas, ingresa la contraseña única.</p>
+          <p>En modo lectura puedes consultar recorridos, pendientes y estadísticas de todos los proyectos.<br>Para crear proyectos, agregar torres o asignar contratistas, ingresa la contraseña de edición.</p>
           <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
             <button class="btn btn-primary" data-action="open-login-modal">Ingresar contraseña de edición</button>
-            <button class="btn" data-action="open-conn-modal">Configurar URL Google Sheet</button>
           </div>
         </div>
       `;
@@ -1848,7 +1850,7 @@
         { id: 'asignaciones', label: 'Actividades y Contratistas' },
         { id: 'unidades', label: 'Activar / Descartar Aptos' }
       ] : []),
-      { id: 'seguridad', label: 'Contraseña y Conexión' }
+      { id: 'seguridad', label: 'Contraseña de Edición' }
     ];
 
     if (!subTabs.some(t => t.id === ui.configSubTab)) {
@@ -1955,15 +1957,18 @@
           </div>
 
           ${d.modoPiso1 === 'seleccionar' ? `
-            <div style="background:#f8fafc;padding:10px;border-radius:8px;border:1px solid var(--border);margin-bottom:10px">
-              <div style="font-size:12px;font-weight:700;margin-bottom:6px">Marca los apartamentos del Piso 1 que SÍ entran a revisión:</div>
+            <div style="background:var(--glass-sub);padding:10px 12px;border-radius:12px;border:1px solid var(--border);margin-bottom:10px">
+              <div style="font-size:12px;font-weight:700;color:var(--primary-dark);margin-bottom:8px">Marca los apartamentos del Piso 1 que SÍ entran a revisión:</div>
               <div style="display:flex;flex-wrap:wrap;gap:10px">
-                ${piso1Candidates.map(ap => `
-                  <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;background:#fff;padding:4px 10px;border-radius:6px;border:1px solid var(--border)">
-                    <input type="checkbox" class="np-piso1-check" value="${esc(ap)}" ${d.aptosPiso1Activos.includes(ap) ? 'checked' : ''}>
-                    Apto ${esc(ap)}
-                  </label>
-                `).join('')}
+                ${piso1Candidates.map(ap => {
+                  const isAct = d.aptosPiso1Activos.includes(ap);
+                  return `
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;background:${isAct ? 'var(--primary-soft)' : 'var(--glass-input)'};color:var(--text);padding:5px 11px;border-radius:8px;border:1px solid ${isAct ? 'var(--primary)' : 'var(--border)'}">
+                      <input type="checkbox" class="np-piso1-check" value="${esc(ap)}" ${isAct ? 'checked' : ''}>
+                      Apto ${esc(ap)}
+                    </label>
+                  `;
+                }).join('')}
               </div>
             </div>
           ` : ''}
@@ -2027,15 +2032,18 @@
               </div>
 
               ${tItem.modoPiso1 === 'seleccionar' ? `
-                <div style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid var(--border)">
-                  <div style="font-size:11.5px;font-weight:700;margin-bottom:6px">Aptos activos en Piso 1 de ${esc(tItem.nombre || 'Torre ' + (idx + 1))}:</div>
+                <div style="background:var(--glass-input);padding:9px 11px;border-radius:12px;border:1px solid var(--border)">
+                  <div style="font-size:11.5px;font-weight:700;color:var(--primary-dark);margin-bottom:7px">Aptos activos en Piso 1 de ${esc(tItem.nombre || 'Torre ' + (idx + 1))}:</div>
                   <div style="display:flex;flex-wrap:wrap;gap:8px">
-                    ${p1List.map(ap => `
-                      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;border-radius:6px;border:1px solid var(--border)">
-                        <input type="checkbox" class="npt-piso1-check" data-idx="${idx}" value="${esc(ap)}" ${(tItem.aptosPiso1Activos || []).includes(ap) ? 'checked' : ''}>
-                        Apto ${esc(ap)}
-                      </label>
-                    `).join('')}
+                    ${p1List.map(ap => {
+                      const isAct = (tItem.aptosPiso1Activos || []).includes(ap);
+                      return `
+                        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;background:${isAct ? 'var(--primary-soft)' : 'var(--glass-sub)'};color:var(--text);padding:5px 10px;border-radius:8px;border:1px solid ${isAct ? 'var(--primary)' : 'var(--border)'}">
+                          <input type="checkbox" class="npt-piso1-check" data-idx="${idx}" value="${esc(ap)}" ${isAct ? 'checked' : ''}>
+                          Apto ${esc(ap)}
+                        </label>
+                      `;
+                    }).join('')}
                   </div>
                 </div>
               ` : ''}
@@ -2199,14 +2207,18 @@
             </select>
           </div>
           ${d.modoPiso1 === 'seleccionar' ? `
-            <div style="background:#f8fafc;padding:10px;border-radius:8px;border:1px solid var(--border);margin-bottom:10px">
+            <div style="background:var(--glass-sub);padding:10px 12px;border-radius:12px;border:1px solid var(--border);margin-bottom:10px">
+              <div style="font-size:12px;font-weight:700;color:var(--primary-dark);margin-bottom:8px">Marca los apartamentos del Piso 1 que SÍ son vivienda:</div>
               <div style="display:flex;flex-wrap:wrap;gap:10px">
-                ${piso1Candidates.map(ap => `
-                  <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;background:#fff;padding:4px 10px;border-radius:6px;border:1px solid var(--border)">
-                    <input type="checkbox" class="at-piso1-check" value="${esc(ap)}" ${d.aptosPiso1Activos.includes(ap) ? 'checked' : ''}>
-                    Apto ${esc(ap)}
-                  </label>
-                `).join('')}
+                ${piso1Candidates.map(ap => {
+                  const isAct = d.aptosPiso1Activos.includes(ap);
+                  return `
+                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;background:${isAct ? 'var(--primary-soft)' : 'var(--glass-input)'};color:var(--text);padding:5px 11px;border-radius:8px;border:1px solid ${isAct ? 'var(--primary)' : 'var(--border)'}">
+                      <input type="checkbox" class="at-piso1-check" value="${esc(ap)}" ${isAct ? 'checked' : ''}>
+                      Apto ${esc(ap)}
+                    </label>
+                  `;
+                }).join('')}
               </div>
             </div>
           ` : ''}
@@ -2346,33 +2358,27 @@
   }
 
   function renderConfigSeguridad() {
-    const apiUrl = Api.getApiUrl();
     return `
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px">Cambiar Contraseña Única de Edición</h3>
+        <h3 class="card-title" style="margin-bottom:6px">Cambiar Contraseña de Edición</h3>
+        <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px">
+          Para evitar que usuarios con permiso de recorrido cambien la clave, esta operación exige tu <b>Contraseña Maestra de Administrador</b> (configurable también desde el menú <i>Recorrido de Obra</i> en tu Google Sheet).
+        </p>
         <div class="form-grid">
           <div class="field-group">
-            <label>Contraseña actual</label>
-            <input type="password" id="pwd-current" placeholder="Contraseña actual">
+            <label>Contraseña Maestra (Administrador) *</label>
+            <input type="password" id="pwd-master" placeholder="Clave maestra de autorización">
           </div>
           <div class="field-group">
-            <label>Nueva contraseña</label>
+            <label>Nueva Contraseña de Edición *</label>
             <input type="password" id="pwd-new" placeholder="Mínimo 4 caracteres">
           </div>
+          <div class="field-group">
+            <label>Confirmar Nueva Contraseña *</label>
+            <input type="password" id="pwd-confirm" placeholder="Repite la nueva clave">
+          </div>
         </div>
-        <button class="btn btn-primary" data-action="submit-change-pwd">Actualizar Contraseña</button>
-      </div>
-
-      <div class="card">
-        <h3 class="card-title" style="margin-bottom:6px">Conexión con Google Sheets (Apps Script)</h3>
-        <p style="font-size:12.5px;color:var(--muted);margin-top:0">
-          Para producción en GitHub Pages para todos los usuarios, pega la URL <code>https://script.google.com/macros/s/.../exec</code> en el archivo <code>js/config.js</code> (propiedad <code>API_URL</code>). También puedes probarla pegándola aquí abajo:
-        </p>
-        <div class="field-group" style="margin-bottom:10px">
-          <label>URL de Web App de Google Apps Script</label>
-          <input type="text" id="cfg-api-url" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(apiUrl)}">
-        </div>
-        <button class="btn" data-action="save-custom-url">Guardar URL en este navegador</button>
+        <button class="btn btn-primary" data-action="submit-change-pwd">Autorizar y Actualizar Contraseña</button>
       </div>
     `;
   }
@@ -2474,12 +2480,15 @@
             <div style="display:flex;flex-direction:column;gap:8px">
               ${hist.registros.slice().reverse().map((r, idx) => {
                 const vigente = idx === 0;
-                const k = (vigente && Store.isVencido(r)) ? 'Vencido' : (r.estado === 'N/A' ? 'NA' : r.estado);
+                const k = (vigente && Store.isVencido(r))
+                  ? 'Vencido'
+                  : (r.estado === 'N/A' ? 'NA' : (r.estado === 'Sin revisar' ? 'Sin' : r.estado));
+                const labelK = k === 'NA' ? 'N/A' : (k === 'Sin' ? 'Desmarcado (Sin revisar)' : k);
                 return `
                   <div style="border:1px solid var(--border);border-radius:12px;padding:10px;background:${vigente ? 'var(--primary-soft)' : 'var(--glass-sub)'}">
                     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
                       <div>
-                        <span class="st-pill ${k}">${esc(k === 'NA' ? 'N/A' : k)}</span>
+                        <span class="st-pill ${k}">${esc(labelK)}</span>
                         ${vigente ? `<strong style="font-size:11.5px;color:var(--primary);margin-left:6px">Registro vigente</strong>` : ''}
                         ${r.notaCiclo ? `<span style="font-size:11.5px;color:var(--ok-text);margin-left:6px">· ${esc(r.notaCiclo)}</span>` : ''}
                       </div>
@@ -2711,13 +2720,12 @@
 
         case 'toggle-floor-grid':
           ui.floorGridOpen = !ui.floorGridOpen;
-          if (ui.floorGridOpen) ui.aptoGridOpen = false;
           renderMain();
           break;
 
         case 'toggle-apto-grid':
           ui.aptoGridOpen = !ui.aptoGridOpen;
-          if (ui.aptoGridOpen) ui.floorGridOpen = false;
+          try { localStorage.setItem('ro_apto_grid_open', ui.aptoGridOpen ? '1' : '0'); } catch (e) {}
           renderMain();
           break;
 
@@ -2860,32 +2868,9 @@
           showToast('Modo edición bloqueado.');
           break;
 
-        case 'open-conn-modal':
-          openConnModal();
-          break;
-
         case 'close-modal':
           closeModal();
           break;
-
-        case 'save-modal-url': {
-          const inp = document.getElementById('modal-api-url');
-          Api.setCustomApiUrl(inp ? inp.value : '');
-          Api.clearAuth();
-          Store.logoutEditMode();
-          closeModal();
-          await Store.refreshBootstrap();
-          showToast('Configuración de conexión actualizada.');
-          break;
-        }
-
-        case 'save-custom-url': {
-          const inp = document.getElementById('cfg-api-url');
-          Api.setCustomApiUrl(inp ? inp.value : '');
-          await Store.refreshBootstrap();
-          showToast('URL actualizada en este navegador.');
-          break;
-        }
 
         case 'refresh-data':
           await Store.flushQueue();
@@ -2904,14 +2889,12 @@
         case 'select-piso':
           if (!btn.dataset.piso) return;
           ui.floorGridOpen = false;
-          ui.aptoGridOpen = false;
           ui.openDrawerAct = '';
           ui.selectedActs.clear();
           Store.setSelection({ piso: btn.dataset.piso });
           break;
 
         case 'select-apto':
-          ui.aptoGridOpen = false;
           ui.openDrawerAct = '';
           ui.selectedActs.clear();
           Store.setSelection({ aptoId: btn.dataset.apto });
@@ -2919,7 +2902,6 @@
 
         case 'jump-apto':
           if (!btn.dataset.apto) return;
-          ui.aptoGridOpen = false;
           ui.openDrawerAct = '';
           ui.selectedActs.clear();
           Store.setSelection({ piso: btn.dataset.piso, aptoId: btn.dataset.apto });
@@ -2932,9 +2914,17 @@
           const proy = Store.getProyecto(st.selectedProyectoId);
           const { vigentes } = Store.buildProjectIndex(proy.id);
           const vig = vigentes[st.selectedAptoId + '|' + act];
-          const contr = resolveDefaultContractorFor(proy, st.selectedTorre, act, vig);
 
           ui.openDrawerAct = '';
+
+          // Si ya tenía ese mismo estado activo, deseleccionar volviendo a "Sin revisar"
+          if (vig && vig.estado === nuevoEstado) {
+            Store.clearActivityReviews(st.selectedAptoId, [act]);
+            showToast(`${act}: Deseleccionado (Sin revisar)`);
+            break;
+          }
+
+          const contr = resolveDefaultContractorFor(proy, st.selectedTorre, act, vig);
           Store.enqueueReviews([{
             aptoId: st.selectedAptoId,
             actividad: act,
@@ -2948,8 +2938,38 @@
           break;
         }
 
+        case 'toggle-pendiente-btn': {
+          const act = btn.dataset.act;
+          const st = Store.state;
+          const proy = Store.getProyecto(st.selectedProyectoId);
+          const { vigentes } = Store.buildProjectIndex(proy.id);
+          const vig = vigentes[st.selectedAptoId + '|' + act];
+
+          // 1. Si ya estaba guardada como Pendiente, tocar de nuevo la deselecciona
+          if (vig && vig.estado === 'Pendiente') {
+            ui.openDrawerAct = '';
+            Store.clearActivityReviews(st.selectedAptoId, [act]);
+            showToast(`${act}: Deseleccionado (Sin revisar)`);
+            break;
+          }
+          // 2. Si el formulario de Pendiente estaba abierto sin guardar aún, cerrarlo
+          if (ui.openDrawerAct === act && ui.drawerTargetState === 'Pendiente') {
+            ui.openDrawerAct = '';
+            renderMain();
+            break;
+          }
+          // 3. En cualquier otro caso, desplegar el detalle de Pendiente
+          openActivityDrawer(act, 'Pendiente');
+          break;
+        }
+
         case 'open-drawer':
-          openActivityDrawer(btn.dataset.act, btn.dataset.estado);
+          if (ui.openDrawerAct === btn.dataset.act) {
+            ui.openDrawerAct = '';
+            renderMain();
+          } else {
+            openActivityDrawer(btn.dataset.act, btn.dataset.estado);
+          }
           break;
 
         case 'close-drawer':
@@ -3066,6 +3086,16 @@
           Store.enqueueReviews(items);
           ui.selectedActs.clear();
           showToast(`${items.length} actividades marcadas como ${estado}.`);
+          break;
+        }
+
+        case 'batch-clear-state': {
+          const st = Store.state;
+          const list = [...ui.selectedActs];
+          if (!list.length) break;
+          Store.clearActivityReviews(st.selectedAptoId, list);
+          ui.selectedActs.clear();
+          showToast(`${list.length} actividad(es) desmarcada(s).`);
           break;
         }
 
@@ -3344,17 +3374,29 @@
         }
 
         case 'submit-change-pwd': {
-          const cur = (document.getElementById('pwd-current') || {}).value || '';
+          const master = (document.getElementById('pwd-master') || {}).value || '';
           const nw = (document.getElementById('pwd-new') || {}).value || '';
-          if (!cur || nw.length < 4) {
-            alert('Completa la contraseña actual y una nueva de mínimo 4 caracteres.');
+          const conf = (document.getElementById('pwd-confirm') || {}).value || '';
+          if (!master) {
+            alert('Ingresa la Contraseña Maestra de Administrador para autorizar el cambio.');
             return;
           }
-          const res = await Api.changePassword(cur, nw, Store.state.inspector);
+          if (nw.length < 4) {
+            alert('La nueva contraseña de edición debe tener mínimo 4 caracteres.');
+            return;
+          }
+          if (nw !== conf) {
+            alert('La confirmación de la nueva contraseña no coincide.');
+            return;
+          }
+          btn.disabled = true;
+          const res = await Api.changePassword(master, nw, Store.state.inspector);
           if (res.token) Api.saveAuth(res.token, Store.state.inspector);
-          document.getElementById('pwd-current').value = '';
+          document.getElementById('pwd-master').value = '';
           document.getElementById('pwd-new').value = '';
-          showToast('Contraseña actualizada con éxito.');
+          document.getElementById('pwd-confirm').value = '';
+          btn.disabled = false;
+          showToast('Contraseña de edición actualizada con éxito.');
           break;
         }
       }

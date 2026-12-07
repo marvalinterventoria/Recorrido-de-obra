@@ -322,6 +322,50 @@
     scheduleSync((window.APP_CONFIG && window.APP_CONFIG.SYNC_DEBOUNCE_MS) || 900);
   }
 
+  /**
+   * Desmarca / deselecciona una o varias actividades volviéndolas a "Sin revisar".
+   * Si el clic accidental aún estaba en la cola local sin enviar y no había registro previo,
+   * simplemente lo retira de la cola sin ensuciar el historial.
+   */
+  function clearActivityReviews(aptoId, actividadesList) {
+    if (!state.editMode) {
+      throw new Error('Debes activar el Modo Edición con contraseña para modificar estados.');
+    }
+    const acts = Array.isArray(actividadesList) ? actividadesList : [actividadesList];
+    const toEnqueueReset = [];
+
+    acts.forEach(act => {
+      // 1. Retirar cualquier calificación pendiente en la cola local para este apto+actividad
+      state.pendingQueue = state.pendingQueue.filter(
+        q => !(q.aptoId === aptoId && q.actividad === act)
+      );
+
+      // 2. Verificar si en las revisiones ya sincronizadas con el Sheet tenía un estado activo
+      const prevConfirmadas = state.revisiones.filter(
+        r => r.aptoId === aptoId && r.actividad === act && r.estado
+      );
+      const ultimaConfirmada = prevConfirmadas.length ? prevConfirmadas[prevConfirmadas.length - 1] : null;
+      if (ultimaConfirmada && ultimaConfirmada.estado !== 'Sin revisar') {
+        toEnqueueReset.push({
+          aptoId,
+          actividad: act,
+          estado: 'Sin revisar',
+          contratista: '',
+          comentario: '',
+          fechaCompromiso: '',
+          fotos: []
+        });
+      }
+    });
+
+    persistQueue();
+    if (toEnqueueReset.length > 0) {
+      enqueueReviews(toEnqueueReset);
+    } else {
+      notify();
+    }
+  }
+
   function scheduleSync(delayMs) {
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(() => {
@@ -490,7 +534,11 @@
     revs.forEach(r => {
       if (!r.estado) return;
       const key = r.aptoId + '|' + r.actividad;
-      vigentes[key] = r;
+      if (r.estado === 'Sin revisar') {
+        delete vigentes[key];
+      } else {
+        vigentes[key] = r;
+      }
       if (!porClave[key]) porClave[key] = [];
       porClave[key].push(r);
     });
@@ -555,6 +603,8 @@
       let notaCiclo = '';
       if (r.estado === 'Pendiente') {
         if (!fechaAbierto) fechaAbierto = r.fechaHora;
+      } else if (r.estado === 'Sin revisar') {
+        fechaAbierto = null;
       } else {
         if (fechaAbierto) {
           const d = diasEntre(fechaAbierto, r.fechaHora);
@@ -778,7 +828,11 @@
       }
       const key = r.aptoId + '|' + r.actividad;
       if (r.estado === 'Realizado') weeksMap[wk].realizadosSet.add(key);
-      if (r.estado === 'Pendiente') weeksMap[wk].pendientesSet.add(key);
+      else if (r.estado === 'Pendiente') weeksMap[wk].pendientesSet.add(key);
+      else if (r.estado === 'Sin revisar') {
+        weeksMap[wk].realizadosSet.delete(key);
+        weeksMap[wk].pendientesSet.delete(key);
+      }
       weeksMap[wk].eventos.push(r);
     });
 
@@ -800,7 +854,11 @@
     const todasSemanas = sortedKeys.map(wk => {
       const w = weeksMap[wk];
       w.eventos.forEach(r => {
-        estadoAcumulado[r.aptoId + '|' + r.actividad] = r.estado;
+        if (r.estado === 'Sin revisar') {
+          delete estadoAcumulado[r.aptoId + '|' + r.actividad];
+        } else {
+          estadoAcumulado[r.aptoId + '|' + r.actividad] = r.estado;
+        }
       });
       let cumRealizado = 0;
       let cumNa = 0;
@@ -849,6 +907,7 @@
     loginEditMode,
     logoutEditMode,
     enqueueReviews,
+    clearActivityReviews,
     flushQueue,
     getProyecto,
     getTorres,

@@ -4,26 +4,16 @@
  */
 (function () {
   const LS_KEYS = {
-    CUSTOM_API_URL: 'ro_custom_api_url',
     AUTH_TOKEN: 'ro_auth_token',
     INSPECTOR: 'ro_inspector_name',
     DEMO_DB: 'ro_demo_db_v1',
-    DEMO_PWD: 'ro_demo_pwd_v1'
+    DEMO_PWD: 'ro_demo_pwd_v1',
+    DEMO_MASTER_PWD: 'ro_demo_master_pwd_v1'
   };
 
+  // La URL de Apps Script proviene exclusivamente del código (js/config.js)
   function getApiUrl() {
-    const fromCode = (window.APP_CONFIG && window.APP_CONFIG.API_URL || '').trim();
-    if (fromCode) return fromCode;
-    return (localStorage.getItem(LS_KEYS.CUSTOM_API_URL) || '').trim();
-  }
-
-  function setCustomApiUrl(url) {
-    const clean = String(url || '').trim();
-    if (clean) {
-      localStorage.setItem(LS_KEYS.CUSTOM_API_URL, clean);
-    } else {
-      localStorage.removeItem(LS_KEYS.CUSTOM_API_URL);
-    }
+    return (window.APP_CONFIG && window.APP_CONFIG.API_URL || '').trim();
   }
 
   function isLocalMode() {
@@ -496,11 +486,15 @@
     }
 
     if (action === 'changePassword') {
-      if (String(body.currentPassword || '') !== getDemoPwd()) {
-        return { ok: false, error: 'La contraseña actual no coincide.' };
+      const masterSaved = localStorage.getItem(LS_KEYS.DEMO_MASTER_PWD) || 'master123';
+      if (String(body.masterPassword || '') !== masterSaved) {
+        return { ok: false, error: 'La contraseña maestra de administrador no es válida.' };
       }
       const nueva = String(body.newPassword || '').trim();
       if (nueva.length < 4) return { ok: false, error: 'Mínimo 4 caracteres.' };
+      if (nueva === masterSaved) {
+        return { ok: false, error: 'La contraseña de edición debe ser distinta a la contraseña maestra.' };
+      }
       localStorage.setItem(LS_KEYS.DEMO_PWD, nueva);
       return { ok: true, token: 'LOCAL_TOKEN|' + inspector };
     }
@@ -510,7 +504,6 @@
 
   window.ApiClient = {
     getApiUrl,
-    setCustomApiUrl,
     isLocalMode,
     getStoredAuth,
     saveAuth,
@@ -533,7 +526,7 @@
     getOfflinePhotoRecord,
     deleteOfflinePhotoRecord,
     getPhoto: fileId => requestGas('getPhoto', { fileId }),
-    changePassword: (currentPassword, newPassword, inspector) =>
-      requestGas('changePassword', { currentPassword, newPassword, inspector })
+    changePassword: (masterPassword, newPassword, inspector) =>
+      requestGas('changePassword', { masterPassword, newPassword, inspector })
   };
 })();
