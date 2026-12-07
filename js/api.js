@@ -134,6 +134,118 @@
   }
 
   /* ==========================================================================
+   * ALMACÉN INDEXEDDB PARA FOTOS 100% OFFLINE EN OBRA
+   * ========================================================================== */
+  const IDB_NAME = 'ro_offline_photos_db';
+  const IDB_STORE = 'photos';
+
+  function openPhotoIdb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error('IndexedDB no disponible'));
+        return;
+      }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = e => resolve(e.target.result);
+      req.onerror = () => reject(req.error || new Error('No se pudo abrir IndexedDB'));
+    });
+  }
+
+  async function saveOfflinePhoto(photoPayload) {
+    const id = 'OFFLINE_IMG_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7).toUpperCase();
+    const dataUrl = 'data:' + (photoPayload.mimeType || 'image/jpeg') + ';base64,' + photoPayload.base64Data;
+    const ruta = [
+      'Recorrido_Obra_Fotos',
+      photoPayload.actividad || 'Actividad',
+      photoPayload.proyecto || 'Proyecto',
+      photoPayload.torre || 'Torre',
+      'Piso_' + (photoPayload.piso || '1'),
+      'Apto_' + (photoPayload.apto || 'Apto')
+    ].join('/');
+    const nombre = 'Apto' + (photoPayload.apto || '') + '_' + (photoPayload.actividad || 'foto') + '.jpg';
+
+    const db = await openPhotoIdb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put({
+        id,
+        payload: photoPayload,
+        dataUrl,
+        nombre,
+        ruta,
+        createdAt: Date.now()
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+
+    return {
+      id,
+      nombre,
+      ruta,
+      offline: true,
+      url: dataUrl,
+      thumbUrl: dataUrl,
+      fullUrl: dataUrl
+    };
+  }
+
+  async function getOfflinePhotoRecord(id) {
+    try {
+      const db = await openPhotoIdb();
+      const rec = await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      return rec;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function deleteOfflinePhotoRecord(id) {
+    try {
+      const db = await openPhotoIdb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch (e) {}
+  }
+
+  /**
+   * Intenta subir la foto a Drive; si no hay señal o falla la red,
+   * la guarda en IndexedDB para subirla automáticamente cuando regrese la conexión.
+   */
+  async function uploadOrQueuePhoto(photoPayload) {
+    if (!isLocalMode() && navigator.onLine === false) {
+      const offlinePhoto = await saveOfflinePhoto(photoPayload);
+      return { ok: true, queuedOffline: true, photo: offlinePhoto };
+    }
+    try {
+      const res = await requestGas('uploadPhoto', photoPayload);
+      return res;
+    } catch (err) {
+      if (err && err.code === 'UNAUTHORIZED') throw err;
+      const offlinePhoto = await saveOfflinePhoto(photoPayload);
+      return { ok: true, queuedOffline: true, photo: offlinePhoto };
+    }
+  }
+
+  /* ==========================================================================
    * SIMULADOR LOCAL (Permite usar y probar toda la lógica sin desplegar aún)
    * ========================================================================== */
   function nowStr() {
@@ -253,17 +365,31 @@
       return { ok: true, valid: ok, inspector: insp };
     }
 
+    if (action === 'getPhoto') {
+      return { ok: true, dataUrl: '' };
+    }
+
     const inspector = checkToken();
 
     if (action === 'uploadPhoto') {
       const dataUrl = 'data:' + (body.mimeType || 'image/jpeg') + ';base64,' + body.base64Data;
+      const ruta = [
+        'Recorrido_Obra_Fotos',
+        body.actividad || 'Actividad',
+        body.proyecto || 'Proyecto',
+        body.torre || 'Torre',
+        'Piso_' + (body.piso || '1'),
+        'Apto_' + (body.apto || 'Apto')
+      ].join('/');
       return {
         ok: true,
         photo: {
           id: 'LOC_IMG_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-          nombre: (body.actividad || 'foto') + '.jpg',
+          nombre: 'Apto' + (body.apto || '') + '_' + (body.actividad || 'foto') + '.jpg',
+          ruta,
           url: dataUrl,
-          thumbUrl: dataUrl
+          thumbUrl: dataUrl,
+          fullUrl: dataUrl
         }
       };
     }
@@ -403,6 +529,10 @@
     toggleUnits: payload => requestGas('toggleUnits', { payload }),
     saveReviews: items => requestGas('saveReviews', { payload: { items } }),
     uploadPhoto: photoPayload => requestGas('uploadPhoto', photoPayload),
+    uploadOrQueuePhoto,
+    getOfflinePhotoRecord,
+    deleteOfflinePhotoRecord,
+    getPhoto: fileId => requestGas('getPhoto', { fileId }),
     changePassword: (currentPassword, newPassword, inspector) =>
       requestGas('changePassword', { currentPassword, newPassword, inspector })
   };

@@ -6,9 +6,18 @@
   const Store = window.AppStore;
   const Api = window.ApiClient;
 
+  const TAB_ORDER = ['recorrido', 'pendientes', 'estadisticas', 'config'];
+  let photoGroups = {};
+  let photoGroupSeq = 0;
+  const photoDataCache = {};
+
   // Estado efímero de la interfaz (no requiere ir al servidor)
   const ui = {
-    // Recorrido: selección múltiple y cajón abierto
+    // Recorrido: selectores desplegables de pisos, aptos y filtro de actividades
+    floorGridOpen: false,
+    aptoGridOpen: false,
+    actFocusOpen: false,
+    focusedActivities: [], // [] = Todas las actividades; ['Enchape'] = Solo esa(s)
     multiSelectMode: false,
     selectedActs: new Set(),
     openDrawerAct: '',     // nombre de la actividad con formulario desplegado
@@ -19,8 +28,13 @@
       contratistaCustom: '',
       fechaCompromiso: '',
       fotos: [],
-      uploadingPhoto: false
+      uploadingPhoto: false,
+      uploadProgressText: ''
     },
+    // Visor de fotos integrado (Lightbox) y estado de voz / anotador
+    lightbox: null, // { list: [], index: 0 }
+    voiceRecordingTarget: '', // id del textarea activo en dictado
+    annotator: null, // { photoIdx, dataUrl, color, tool, strokes }
     // Recordatorio rápido de contratista elegido por actividad cuando hay múltiples
     contractorChoiceByAct: {},
 
@@ -154,9 +168,36 @@
    * RENDER PRINCIPAL REACTIVO
    * ========================================================================== */
   function render() {
+    photoGroups = {};
+    photoGroupSeq = 0;
     renderTopbar();
     renderNavTabs();
     renderMain();
+    renderLightbox();
+  }
+
+  function getTheme() {
+    return document.documentElement.getAttribute('data-theme') || 'light';
+  }
+
+  function toggleTheme() {
+    const next = getTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('ro_theme_v1', next); } catch (e) {}
+    renderTopbar();
+  }
+
+  function switchTabWithAnim(nextTab, direction) {
+    if (!nextTab || nextTab === Store.state.activeTab) return;
+    ui.openDrawerAct = '';
+    Store.setSelection({ activeTab: nextTab });
+    const main = document.getElementById('app-main');
+    if (main && direction) {
+      const cls = direction > 0 ? 'anim-next' : 'anim-prev';
+      main.classList.remove('anim-next', 'anim-prev');
+      void main.offsetWidth;
+      main.classList.add(cls);
+    }
   }
 
   function renderTopbar() {
@@ -164,12 +205,13 @@
     const el = document.getElementById('topbar');
     const local = Api.isLocalMode();
     const qLen = st.pendingQueue.length;
+    const isDark = getTheme() === 'dark';
 
     let syncHtml = '';
     if (st.syncStatus === 'syncing') {
       syncHtml = `<span class="badge badge-sync-work">Guardando (${qLen})...</span>`;
     } else if (st.syncStatus === 'error') {
-      syncHtml = `<span class="badge badge-sync-err" data-action="retry-sync" title="${esc(st.syncError)}">Error al sincronizar (${qLen}) · Reintentar</span>`;
+      syncHtml = `<span class="badge badge-sync-err" data-action="retry-sync" title="${esc(st.syncError)}">Error sync (${qLen}) · Reintentar</span>`;
     } else if (qLen > 0) {
       syncHtml = `<span class="badge badge-sync-work" data-action="retry-sync">En cola (${qLen})</span>`;
     } else {
@@ -178,15 +220,19 @@
 
     const modeBadge = st.editMode
       ? `<span class="badge badge-edit">Edición · ${esc(st.inspector)}</span>`
-      : `<span class="badge badge-read">Solo lectura</span>`;
+      : `<span class="badge badge-read">Lectura</span>`;
 
     const connBadge = local
-      ? `<span class="badge badge-local" data-action="open-conn-modal" title="Haz clic para conectar con Google Sheets">Modo Local (Sin Sheet conectado)</span>`
-      : `<button class="btn btn-ghost-light" data-action="open-conn-modal">Conexión</button>`;
+      ? `<span class="badge badge-local" data-action="open-conn-modal" title="Haz clic para conectar con Google Sheets">Modo Local</span>`
+      : `<button class="btn btn-sm" data-action="open-conn-modal">Conexión</button>`;
 
     const authBtn = st.editMode
-      ? `<button class="btn btn-ghost-light" data-action="logout-edit">Bloquear edición</button>`
-      : `<button class="btn btn-primary btn-sm" data-action="open-login-modal">Habilitar edición</button>`;
+      ? `<button class="btn btn-sm" data-action="logout-edit">Bloquear</button>`
+      : `<button class="btn btn-primary btn-sm" data-action="open-login-modal">Editar</button>`;
+
+    const themeIcon = isDark
+      ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>'
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 
     el.innerHTML = `
       <div class="brand">
@@ -196,7 +242,8 @@
       <div class="topbar-actions">
         ${connBadge}
         ${syncHtml}
-        <button class="btn btn-ghost-light" data-action="refresh-data" title="Recargar datos">Actualizar</button>
+        <button class="btn btn-sm" data-action="refresh-data" title="Recargar datos">↻</button>
+        <button class="theme-btn" data-action="toggle-theme" title="Cambiar tema Claro / Oscuro">${themeIcon}</button>
         ${authBtn}
       </div>
     `;
@@ -255,7 +302,110 @@
     `).join('');
   }
 
+  let activeGlassSelect = null;
+
+  function closeGlassDropdown() {
+    const portal = document.getElementById('dropdown-portal');
+    if (portal) portal.innerHTML = '';
+    document.querySelectorAll('.g-select-btn.is-open').forEach(b => b.classList.remove('is-open'));
+    activeGlassSelect = null;
+  }
+
+  function openGlassDropdown(sel, btn) {
+    closeGlassDropdown();
+    const portal = document.getElementById('dropdown-portal');
+    if (!portal) return;
+
+    activeGlassSelect = sel;
+    btn.classList.add('is-open');
+
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = Math.min(window.innerWidth - 20, Math.max(rect.width, 190));
+    const left = Math.max(10, Math.min(rect.left, window.innerWidth - menuWidth - 10));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 220 && rect.top > 230;
+    const posStyle = openUp
+      ? `left:${left}px;width:${menuWidth}px;bottom:${window.innerHeight - rect.top + 6}px;`
+      : `left:${left}px;width:${menuWidth}px;top:${rect.bottom + 6}px;`;
+
+    const options = [...sel.options];
+    portal.innerHTML = `
+      <div class="g-portal-backdrop" id="g-portal-bg"></div>
+      <div class="g-portal-menu" style="${posStyle}">
+        ${options.map((opt, i) => `
+          <button type="button" class="g-portal-item ${i === sel.selectedIndex ? 'selected' : ''}" data-opt-idx="${i}">
+            <span>${esc(opt.textContent)}</span>
+            ${i === sel.selectedIndex ? '<span>✓</span>' : ''}
+          </button>
+        `).join('')}
+      </div>
+    `;
+
+    portal.querySelector('#g-portal-bg').addEventListener('click', () => closeGlassDropdown());
+    portal.querySelectorAll('.g-portal-item').forEach(itemBtn => {
+      itemBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const idx = Number(itemBtn.dataset.optIdx);
+        const chosen = sel.options[idx];
+        if (chosen) {
+          sel.selectedIndex = idx;
+          sel.value = chosen.value;
+          const lbl = btn.querySelector('.g-select-label');
+          if (lbl) lbl.textContent = chosen.textContent;
+        }
+        closeGlassDropdown();
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+  }
+
+  function enhanceGlassSelects(container) {
+    if (!container) return;
+    container.querySelectorAll('select:not(.g-enhanced)').forEach(sel => {
+      sel.classList.add('g-enhanced', 'g-select-native');
+      const isInline = sel.classList.contains('inline-contr-select') ||
+        sel.id === 'drawer-estado' ||
+        sel.id === 'matrix-torre-switch';
+      const wrap = document.createElement('div');
+      wrap.className = 'g-select-wrap' + (isInline ? ' is-inline' : '');
+      sel.parentNode.insertBefore(wrap, sel);
+      wrap.appendChild(sel);
+
+      const selectedOpt = sel.options[sel.selectedIndex];
+      const labelText = selectedOpt ? selectedOpt.textContent : 'Seleccionar';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'g-select-btn';
+      btn.disabled = sel.disabled;
+      btn.innerHTML = `
+        <span class="g-select-label">${esc(labelText)}</span>
+        <span class="g-select-chevron">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+        </span>
+      `;
+      btn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (sel.disabled) return;
+        if (activeGlassSelect === sel) {
+          closeGlassDropdown();
+        } else {
+          openGlassDropdown(sel, btn);
+        }
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function getVisibleActivities(proy) {
+    const all = (proy && proy.actividades) || [];
+    if (!ui.focusedActivities.length) return all;
+    const valid = all.filter(a => ui.focusedActivities.includes(a));
+    return valid.length ? valid : all;
+  }
+
   function renderMain() {
+    closeGlassDropdown();
     const st = Store.state;
     const main = document.getElementById('app-main');
 
@@ -292,6 +442,8 @@
     } else if (st.activeTab === 'config') {
       main.innerHTML = renderConfigView();
     }
+
+    enhanceGlassSelects(main);
   }
 
   function renderEmptyProjectsWelcome() {
@@ -359,10 +511,18 @@
       `;
     }
 
-    // Tira de pisos ordenados ascendentemente
-    const pisosChips = pisos.map(p => {
+    const actividadesVisibles = getVisibleActivities(proy);
+    const filtrandoActividades = actividadesVisibles.length < actividades.length;
+
+    // Navegación de pisos mediante selector desplegable + flechas
+    const pisoIdx = pisos.indexOf(st.selectedPiso);
+    const prevPiso = pisoIdx > 0 ? pisos[pisoIdx - 1] : null;
+    const nextPiso = pisoIdx >= 0 && pisoIdx < pisos.length - 1 ? pisos[pisoIdx + 1] : null;
+    const cntPisoActual = Store.calcularConteo(aptosPiso, actividadesVisibles, vigentes);
+
+    const pisosGridItems = pisos.map(p => {
       const aptosDeP = Store.getAptos(proy.id, st.selectedTorre, p, true);
-      const cnt = Store.calcularConteo(aptosDeP, actividades, vigentes);
+      const cnt = Store.calcularConteo(aptosDeP, actividadesVisibles, vigentes);
       const cls = [
         'nav-chip',
         p === st.selectedPiso ? 'active' : '',
@@ -372,14 +532,14 @@
       return `
         <button class="${cls}" data-action="select-piso" data-piso="${esc(p)}">
           <strong>Piso ${esc(p)}</strong>
-          <small>${cnt.pct}% · ${aptosDeP.length} aptos</small>
+          <small>${cnt.pct}% · ${aptosDeP.length} apt</small>
         </button>
       `;
     }).join('');
 
-    // Tira de apartamentos del piso ordenados ascendentemente
-    const aptosChips = aptosPiso.map(a => {
-      const cnt = Store.calcularConteo([a], actividades, vigentes);
+    // Ítems del selector desplegable de apartamentos del piso activo
+    const aptosGridItems = aptosPiso.map(a => {
+      const cnt = Store.calcularConteo([a], actividadesVisibles, vigentes);
       const cls = [
         'nav-chip',
         a.id === st.selectedAptoId ? 'active' : '',
@@ -387,8 +547,8 @@
         cnt.pct === 100 && cnt.total > cnt.na ? 'is-done' : ''
       ].filter(Boolean).join(' ');
       const sub = cnt.pendiente > 0
-        ? `${cnt.realizado}/${actividades.length - cnt.na} · ${cnt.pendiente} pend`
-        : `${cnt.realizado}/${actividades.length - cnt.na} listas`;
+        ? `${cnt.realizado}/${actividadesVisibles.length - cnt.na} · ${cnt.pendiente} pend`
+        : `${cnt.realizado}/${actividadesVisibles.length - cnt.na} ok`;
       return `
         <button class="${cls}" data-action="select-apto" data-apto="${esc(a.id)}">
           <strong>Apto ${esc(a.apto)}</strong>
@@ -405,7 +565,7 @@
     const idxEnTorre = todosAptosTorre.findIndex(a => a.id === aptoActual.id);
     const prevApto = idxEnTorre > 0 ? todosAptosTorre[idxEnTorre - 1] : null;
     const nextApto = idxEnTorre >= 0 && idxEnTorre < todosAptosTorre.length - 1 ? todosAptosTorre[idxEnTorre + 1] : null;
-    const cntApto = Store.calcularConteo([aptoActual], actividades, vigentes);
+    const cntApto = Store.calcularConteo([aptoActual], actividadesVisibles, vigentes);
 
     // Barra de calificación múltiple (en modo edición)
     let batchHtml = '';
@@ -435,8 +595,8 @@
       `;
     }
 
-    // Tarjetas de actividades del apartamento activo
-    const actCardsHtml = actividades.map(act => {
+    // Tarjetas de actividades visibles del apartamento activo
+    const actCardsHtml = actividadesVisibles.map(act => {
       const key = aptoActual.id + '|' + act;
       const vig = vigentes[key] || null;
       const regs = porClave[key] || [];
@@ -499,7 +659,7 @@
                   ${regs.length > 0 ? `<button class="btn btn-sm" style="padding:2px 7px;font-size:11px" data-action="open-history" data-apto="${esc(aptoActual.id)}" data-act="${esc(act)}">Historial (${regs.length})</button>` : ''}
                 </div>
                 ${vig && vig.comentario ? `
-                  <div style="margin-top:6px;padding:6px 9px;background:#f8fafc;border-radius:6px;font-size:12.5px">
+                  <div class="comment-bubble">
                     ${esc(vig.comentario).replace(/\n/g, '<br>')}
                   </div>
                 ` : ''}
@@ -534,29 +694,76 @@
       `;
     }).join('');
 
+    const resumenEnfoqueTxt = !filtrandoActividades
+      ? `Todas las actividades (${actividades.length})`
+      : (actividadesVisibles.length === 1
+          ? `Solo: ${actividadesVisibles[0]}`
+          : `${actividadesVisibles.length} actividades (${actividadesVisibles.join(', ')})`);
+
     return `
       ${filterHtml}
       <div class="card" style="padding:12px">
-        <div class="strip-label">Pisos (Orden ascendente)</div>
-        <div class="chip-strip">${pisosChips}</div>
-        <div class="strip-label">Apartamentos · Piso ${esc(st.selectedPiso)}</div>
-        <div class="chip-strip" style="margin-bottom:0">${aptosChips}</div>
-      </div>
-
-      <div class="apto-banner">
-        <div>
-          <h2>${esc(st.selectedTorre)} · Piso ${esc(aptoActual.piso)} · Apto ${esc(aptoActual.apto)}</h2>
-          <div style="font-size:12.5px;color:var(--muted);margin-top:2px">
-            Avance apto: <b>${cntApto.pct}%</b> (${cntApto.realizado} realizados, ${cntApto.pendiente} pendientes, ${cntApto.na} N/A, ${cntApto.sinRevisar} sin revisar)
+        <div class="stepper-stack">
+          <!-- Selector desplegable de Piso -->
+          <div class="floor-stepper-row">
+            <button class="step-arrow" ${!prevPiso ? 'disabled' : ''} data-action="select-piso" data-piso="${prevPiso ? esc(prevPiso) : ''}" title="Piso anterior">‹</button>
+            <button class="floor-picker-trigger ${ui.floorGridOpen ? 'is-open' : ''}" data-action="toggle-floor-grid">
+              <span>Piso ${esc(st.selectedPiso)} · ${cntPisoActual.pct}%</span>
+              <span style="font-size:12px;color:var(--primary)">${ui.floorGridOpen ? 'Ocultar ▲' : `Pisos (${pisos.length}) ▼`}</span>
+            </button>
+            <button class="step-arrow" ${!nextPiso ? 'disabled' : ''} data-action="select-piso" data-piso="${nextPiso ? esc(nextPiso) : ''}" title="Siguiente piso">›</button>
           </div>
-        </div>
-        <div class="apto-nav-btns">
-          <button class="btn btn-sm" ${!prevApto ? 'disabled' : ''} data-action="jump-apto" data-piso="${prevApto ? esc(prevApto.piso) : ''}" data-apto="${prevApto ? esc(prevApto.id) : ''}">
-            ← ${prevApto ? 'Apto ' + esc(prevApto.apto) : 'Inicio'}
+
+          ${ui.floorGridOpen ? `
+            <div class="floor-grid-panel">
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Selecciona un piso:</div>
+              <div class="unit-grid">${pisosGridItems}</div>
+            </div>
+          ` : ''}
+
+          <!-- Selector desplegable de Apartamento (igual al de Pisos) -->
+          <div class="floor-stepper-row">
+            <button class="step-arrow" ${!prevApto ? 'disabled' : ''} data-action="jump-apto" data-piso="${prevApto ? esc(prevApto.piso) : ''}" data-apto="${prevApto ? esc(prevApto.id) : ''}" title="Apartamento anterior">‹</button>
+            <button class="floor-picker-trigger ${ui.aptoGridOpen ? 'is-open' : ''}" data-action="toggle-apto-grid">
+              <span>Apto ${esc(aptoActual.apto)} · ${cntApto.realizado}/${actividadesVisibles.length - cntApto.na} ok${cntApto.pendiente ? ` (${cntApto.pendiente} pend)` : ''}</span>
+              <span style="font-size:12px;color:var(--primary)">${ui.aptoGridOpen ? 'Ocultar ▲' : `Aptos (${aptosPiso.length}) ▼`}</span>
+            </button>
+            <button class="step-arrow" ${!nextApto ? 'disabled' : ''} data-action="jump-apto" data-piso="${nextApto ? esc(nextApto.piso) : ''}" data-apto="${nextApto ? esc(nextApto.id) : ''}" title="Siguiente apartamento">›</button>
+          </div>
+
+          ${ui.aptoGridOpen ? `
+            <div class="floor-grid-panel">
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Apartamentos en Piso ${esc(st.selectedPiso)}:</div>
+              <div class="unit-grid">${aptosGridItems}</div>
+            </div>
+          ` : ''}
+
+          <!-- Selector de actividades a revisar (1 única actividad o varias) -->
+          <button class="floor-picker-trigger ${ui.actFocusOpen || filtrandoActividades ? 'is-open' : ''}" data-action="toggle-act-focus" style="min-height:38px">
+            <span style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🔍 ${esc(resumenEnfoqueTxt)}</span>
+            <span style="font-size:12px;color:var(--primary);flex:none">${ui.actFocusOpen ? 'Listo ▲' : 'Filtrar ▼'}</span>
           </button>
-          <button class="btn btn-sm btn-primary" ${!nextApto ? 'disabled' : ''} data-action="jump-apto" data-piso="${nextApto ? esc(nextApto.piso) : ''}" data-apto="${nextApto ? esc(nextApto.id) : ''}">
-            ${nextApto ? 'Apto ' + esc(nextApto.apto) + ' →' : 'Fin torre'}
-          </button>
+
+          ${ui.actFocusOpen ? `
+            <div class="act-focus-panel">
+              <div style="font-size:11.5px;color:var(--muted)">
+                Toca una actividad para revisar <b>solo esa</b>, o toca más para combinarlas:
+              </div>
+              <div class="focus-pills-wrap">
+                <button type="button" class="focus-pill ${!filtrandoActividades ? 'active' : ''}" data-action="focus-all-acts">
+                  Todas (${actividades.length})
+                </button>
+                ${actividades.map(a => {
+                  const isActSelected = filtrandoActividades && actividadesVisibles.includes(a);
+                  return `
+                    <button type="button" class="focus-pill ${isActSelected ? 'active' : ''}" data-action="toggle-focus-act" data-act="${esc(a)}">
+                      ${esc(a)}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
         </div>
       </div>
 
@@ -565,9 +772,89 @@
     `;
   }
 
+  function getFindingsForActivity(act) {
+    const map = (window.APP_CONFIG && window.APP_CONFIG.HALLAZGOS_FRECUENTES) || {};
+    if (map[act]) return map[act];
+    const norm = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const target = norm(act);
+    const foundKey = Object.keys(map).find(k => k !== '_default' && norm(k) === target);
+    return foundKey ? map[foundKey] : (map._default || []);
+  }
+
+  let activeSpeechRec = null;
+
+  function toggleVoiceDictation(textareaId) {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      alert('Tu navegador no soporta dictado por voz directo. Usa el micrófono del teclado de tu celular.');
+      return;
+    }
+    if (activeSpeechRec) {
+      try { activeSpeechRec.stop(); } catch (e) {}
+      activeSpeechRec = null;
+      ui.voiceRecordingTarget = '';
+      renderMain();
+      return;
+    }
+
+    const rec = new SpeechRec();
+    rec.lang = 'es-CO';
+    rec.continuous = false;
+    rec.interimResults = false;
+    activeSpeechRec = rec;
+    ui.voiceRecordingTarget = textareaId;
+
+    // Preservar comentario escrito hasta el momento antes de actualizar botón
+    const curTa = document.getElementById(textareaId);
+    if (curTa && textareaId === 'drawer-comentario') {
+      ui.drawerDraft.comentario = curTa.value;
+    }
+    renderMain();
+
+    rec.onresult = ev => {
+      const transcript = Array.from(ev.results)
+        .map(r => r[0] && r[0].transcript ? r[0].transcript.trim() : '')
+        .filter(Boolean)
+        .join(' ');
+      if (transcript) {
+        const ta = document.getElementById(textareaId);
+        const sentence = transcript.charAt(0).toUpperCase() + transcript.slice(1);
+        if (ta) {
+          const prev = ta.value.trim();
+          ta.value = prev ? (prev + (/[.;,]$/.test(prev) ? ' ' : '. ') + sentence) : sentence;
+          if (textareaId === 'drawer-comentario') ui.drawerDraft.comentario = ta.value;
+        } else if (textareaId === 'drawer-comentario') {
+          const prev = (ui.drawerDraft.comentario || '').trim();
+          ui.drawerDraft.comentario = prev ? (prev + '. ' + sentence) : sentence;
+        }
+        showToast('Dictado agregado.');
+      }
+    };
+    rec.onerror = () => {
+      showToast('No se detectó voz o faltó permiso de micrófono.');
+    };
+    rec.onend = () => {
+      activeSpeechRec = null;
+      ui.voiceRecordingTarget = '';
+      const ta = document.getElementById(textareaId);
+      if (ta && textareaId === 'drawer-comentario') ui.drawerDraft.comentario = ta.value;
+      renderMain();
+    };
+    try {
+      rec.start();
+    } catch (e) {
+      activeSpeechRec = null;
+      ui.voiceRecordingTarget = '';
+      renderMain();
+    }
+  }
+
   function renderActivityDrawer(proy, aptoActual, act, contratistasAsignados) {
     const d = ui.drawerDraft;
     const isPend = ui.drawerTargetState === 'Pendiente';
+    const findings = isPend ? getFindingsForActivity(act) : [];
+    const currentCommentLower = String(d.comentario || '').toLowerCase();
+    const isRec = ui.voiceRecordingTarget === 'drawer-comentario';
 
     return `
       <div class="inline-drawer">
@@ -607,17 +894,44 @@
         </div>
 
         <div class="field-group" style="margin-bottom:10px">
-          <label>${isPend ? 'Observación / Detalle del pendiente' : 'Comentario de revisión'}</label>
-          <textarea id="drawer-comentario" rows="2" placeholder="${isPend ? 'Ej: Falta remate en filo de ventana y boquilla en ducha...' : 'Observación opcional...'}">${esc(d.comentario)}</textarea>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <label>${isPend ? 'Observación / Detalle del pendiente' : 'Comentario de revisión'}</label>
+            <button type="button" class="mic-btn ${isRec ? 'recording' : ''}" data-action="toggle-voice" data-target="drawer-comentario">
+              🎤 ${isRec ? 'Escuchando... (toca para parar)' : 'Dictar por voz'}
+            </button>
+          </div>
+
+          ${findings.length ? `
+            <div class="quick-findings-row" style="margin-bottom:4px">
+              ${findings.map(itemTxt => {
+                const used = currentCommentLower.includes(itemTxt.toLowerCase());
+                return `
+                  <button type="button" class="finding-chip ${used ? 'used' : ''}" data-action="toggle-finding-chip" data-text="${esc(itemTxt)}">
+                    ${used ? '✓ ' : '+ '}${esc(itemTxt)}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+
+          <textarea id="drawer-comentario" rows="2" placeholder="${isPend ? 'Toca un hallazgo rápido arriba, dicta por voz o escribe el detalle...' : 'Observación opcional...'}">${esc(d.comentario)}</textarea>
         </div>
 
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
           <div>
-            <label class="btn btn-sm" style="cursor:pointer">
-              📷 ${d.uploadingPhoto ? 'Procesando foto...' : 'Tomar / Adjuntar foto'}
-              <input type="file" accept="image/*" capture="environment" id="drawer-photo-input" hidden ${d.uploadingPhoto ? 'disabled' : ''}>
-            </label>
-            <span style="font-size:11.5px;color:var(--muted);margin-left:6px">${d.fotos.length}/${window.APP_CONFIG.MAX_PHOTOS_PER_REVIEW} fotos</span>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+              <label class="btn btn-sm" style="cursor:pointer">
+                📷 Cámara
+                <input type="file" accept="image/*" capture="environment" id="drawer-camera-input" hidden ${d.uploadingPhoto ? 'disabled' : ''}>
+              </label>
+              <label class="btn btn-sm" style="cursor:pointer">
+                🖼️ Galería
+                <input type="file" accept="image/*" multiple id="drawer-gallery-input" hidden ${d.uploadingPhoto ? 'disabled' : ''}>
+              </label>
+              <span style="font-size:11.5px;color:var(--muted)">
+                ${d.uploadingPhoto ? esc(d.uploadProgressText || 'Procesando...') : `${d.fotos.length} foto(s) (toca ✏️ para señalar detalle)`}
+              </span>
+            </div>
             ${renderPhotoThumbs(d.fotos, true)}
           </div>
 
@@ -632,18 +946,324 @@
     `;
   }
 
+  function resolvePhotoPreviewSrc(f, preferFull) {
+    if (!f) return '';
+    if (f._localDataUrl) return f._localDataUrl;
+    if (f.id && photoDataCache[f.id]) return photoDataCache[f.id];
+    if (f.id && !String(f.id).startsWith('LOC_IMG_') && !String(f.id).startsWith('OFFLINE_IMG_')) {
+      return preferFull
+        ? (f.fullUrl || 'https://lh3.googleusercontent.com/d/' + f.id + '=w1600')
+        : (f.thumbUrl && f.thumbUrl.includes('googleusercontent')
+            ? f.thumbUrl
+            : 'https://lh3.googleusercontent.com/d/' + f.id + '=w500');
+    }
+    return (preferFull ? f.fullUrl : f.thumbUrl) || f.thumbUrl || f.url || '';
+  }
+
   function renderPhotoThumbs(fotos, allowDelete) {
     if (!fotos || !fotos.length) return '';
+    const gid = 'pg_' + (++photoGroupSeq);
+    photoGroups[gid] = fotos;
     return `
       <div class="thumbs-row">
-        ${fotos.map((f, idx) => `
-          <div class="thumb-box">
-            <a href="${esc(f.url || f.thumbUrl)}" target="_blank" rel="noopener">
-              <img src="${esc(f.thumbUrl || f.url)}" alt="${esc(f.nombre || 'Foto')}">
-            </a>
-            ${allowDelete ? `<button type="button" class="thumb-del" data-action="remove-drawer-photo" data-idx="${idx}">×</button>` : ''}
+        ${fotos.map((f, idx) => {
+          const isOffline = Boolean(f && (f.offline || String(f.id || '').startsWith('OFFLINE_IMG_')));
+          const canAnnotate = allowDelete && Boolean(f && (f._localDataUrl || isOffline || String(f.url || '').startsWith('data:')));
+          return `
+            <div class="thumb-box" data-action="open-lightbox" data-gid="${gid}" data-idx="${idx}" title="Toca para ampliar">
+              ${isOffline ? `<span class="thumb-offline-tag" title="Guardada en celular, se subirá al tener señal">OFFLINE</span>` : ''}
+              <img src="${esc(resolvePhotoPreviewSrc(f, false))}"
+                data-file-id="${esc(f.id || '')}"
+                alt="${esc(f.nombre || 'Foto')}">
+              ${canAnnotate ? `<button type="button" class="thumb-edit" data-action="annotate-drawer-photo" data-idx="${idx}" title="Rayar o señalar detalle sobre la foto">✏️ Rayar</button>` : ''}
+              ${allowDelete ? `<button type="button" class="thumb-del" data-action="remove-drawer-photo" data-idx="${idx}">×</button>` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  /* ==========================================================================
+   * EDITOR TÁCTIL / MOUSE PARA RAYAR Y MARCAR FOTOS ANTES DE GUARDAR
+   * ========================================================================== */
+  let annotatorImgObj = null;
+  let annotatorDrawing = false;
+
+  function openPhotoAnnotator(photoIdx) {
+    const f = ui.drawerDraft.fotos[photoIdx];
+    if (!f) return;
+    const src = f._localDataUrl || f.fullUrl || f.thumbUrl || f.url;
+    if (!src || !String(src).startsWith('data:')) {
+      showToast('Solo se pueden rayar fotos recién tomadas.');
+      return;
+    }
+
+    // Preservar borrador de texto actual
+    const comEl = document.getElementById('drawer-comentario');
+    if (comEl) ui.drawerDraft.comentario = comEl.value;
+    const fcEl = document.getElementById('drawer-compromiso');
+    if (fcEl) ui.drawerDraft.fechaCompromiso = fcEl.value;
+
+    ui.annotator = {
+      photoIdx,
+      baseSrc: f._originalDataUrl || src,
+      color: '#ef4444',
+      tool: 'pen', // 'pen' | 'arrow' | 'circle'
+      strokes: [],
+      saving: false
+    };
+    renderAnnotatorModal();
+  }
+
+  function closePhotoAnnotator() {
+    ui.annotator = null;
+    annotatorImgObj = null;
+    annotatorDrawing = false;
+    const root = document.getElementById('annotator-root');
+    if (root) root.innerHTML = '';
+  }
+
+  function redrawAnnotatorCanvas() {
+    const canvas = document.getElementById('annotator-canvas');
+    if (!canvas || !annotatorImgObj || !ui.annotator) return;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(annotatorImgObj, 0, 0, canvas.width, canvas.height);
+
+    const lineWidth = Math.max(4, Math.round(Math.min(canvas.width, canvas.height) * 0.0075));
+
+    ui.annotator.strokes.forEach(st => {
+      ctx.strokeStyle = st.color;
+      ctx.fillStyle = st.color;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (st.tool === 'pen' && st.points.length > 0) {
+        ctx.beginPath();
+        ctx.moveTo(st.points[0].x, st.points[0].y);
+        for (let i = 1; i < st.points.length; i++) {
+          ctx.lineTo(st.points[i].x, st.points[i].y);
+        }
+        ctx.stroke();
+      } else if (st.tool === 'arrow' && st.points.length >= 2) {
+        const p1 = st.points[0];
+        const p2 = st.points[st.points.length - 1];
+        const headLen = lineWidth * 4.2;
+        const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(p2.x, p2.y);
+        ctx.lineTo(p2.x - headLen * Math.cos(angle - Math.PI / 6), p2.y - headLen * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(p2.x - headLen * Math.cos(angle + Math.PI / 6), p2.y - headLen * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+      } else if (st.tool === 'circle' && st.points.length >= 2) {
+        const p1 = st.points[0];
+        const p2 = st.points[st.points.length - 1];
+        const cx = (p1.x + p2.x) / 2;
+        const cy = (p1.y + p2.y) / 2;
+        const rx = Math.max(8, Math.abs(p2.x - p1.x) / 2);
+        const ry = Math.max(8, Math.abs(p2.y - p1.y) / 2);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    });
+  }
+
+  function renderAnnotatorModal() {
+    const root = document.getElementById('annotator-root');
+    if (!root) return;
+    if (!ui.annotator) {
+      root.innerHTML = '';
+      return;
+    }
+    const a = ui.annotator;
+    const colors = [
+      { hex: '#ef4444', name: 'Rojo' },
+      { hex: '#facc15', name: 'Amarillo' },
+      { hex: '#38bdf8', name: 'Cian' },
+      { hex: '#ffffff', name: 'Blanco' }
+    ];
+
+    root.innerHTML = `
+      <div class="annotator-backdrop">
+        <div class="annotator-toolbar">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm ${a.tool === 'pen' ? 'btn-primary' : ''}" style="color:#fff" data-action="ann-tool" data-tool="pen">✏️ Trazo</button>
+            <button type="button" class="btn btn-sm ${a.tool === 'circle' ? 'btn-primary' : ''}" style="color:#fff" data-action="ann-tool" data-tool="circle">⭕ Óvalo</button>
+            <button type="button" class="btn btn-sm ${a.tool === 'arrow' ? 'btn-primary' : ''}" style="color:#fff" data-action="ann-tool" data-tool="arrow">↗ Flecha</button>
+            <span style="margin:0 4px;opacity:.4">|</span>
+            ${colors.map(c => `
+              <button type="button" class="color-dot ${a.color === c.hex ? 'active' : ''}"
+                style="background:${c.hex}" title="${c.name}"
+                data-action="ann-color" data-color="${c.hex}"></button>
+            `).join('')}
           </div>
-        `).join('')}
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-sm" style="color:#fff;background:rgba(255,255,255,0.14)" data-action="ann-undo">↶ Deshacer</button>
+            <button type="button" class="btn btn-sm" style="color:#fff;background:rgba(255,255,255,0.14)" data-action="ann-clear">Limpiar</button>
+          </div>
+        </div>
+
+        <div class="annotator-stage">
+          <canvas id="annotator-canvas"></canvas>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding-bottom:env(safe-area-inset-bottom,4px)">
+          <span style="font-size:12px;color:#cbd5e1">Dibuja con el dedo o mouse para señalar el hallazgo</span>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn" style="color:#fff;background:rgba(255,255,255,0.14)" data-action="ann-cancel" ${a.saving ? 'disabled' : ''}>Cancelar</button>
+            <button type="button" class="btn btn-primary" data-action="ann-save" ${a.saving ? 'disabled' : ''}>
+              ${a.saving ? 'Guardando...' : '✓ Aplicar marca'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const canvas = document.getElementById('annotator-canvas');
+    const img = new Image();
+    img.onload = () => {
+      annotatorImgObj = img;
+      canvas.width = img.width;
+      canvas.height = img.height;
+      redrawAnnotatorCanvas();
+    };
+    img.src = a.baseSrc;
+
+    const getCanvasCoords = ev => {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      return {
+        x: (ev.clientX - rect.left) * scaleX,
+        y: (ev.clientY - rect.top) * scaleY
+      };
+    };
+
+    canvas.addEventListener('pointerdown', ev => {
+      if (!ui.annotator) return;
+      ev.preventDefault();
+      canvas.setPointerCapture(ev.pointerId);
+      annotatorDrawing = true;
+      const pt = getCanvasCoords(ev);
+      ui.annotator.strokes.push({
+        tool: ui.annotator.tool,
+        color: ui.annotator.color,
+        points: [pt]
+      });
+      redrawAnnotatorCanvas();
+    });
+
+    canvas.addEventListener('pointermove', ev => {
+      if (!annotatorDrawing || !ui.annotator) return;
+      ev.preventDefault();
+      const curStroke = ui.annotator.strokes[ui.annotator.strokes.length - 1];
+      if (!curStroke) return;
+      const pt = getCanvasCoords(ev);
+      if (curStroke.tool === 'pen') {
+        curStroke.points.push(pt);
+      } else {
+        curStroke.points[1] = pt;
+      }
+      redrawAnnotatorCanvas();
+    });
+
+    const stopDraw = () => { annotatorDrawing = false; };
+    canvas.addEventListener('pointerup', stopDraw);
+    canvas.addEventListener('pointercancel', stopDraw);
+  }
+
+  async function saveAnnotatedPhoto() {
+    if (!ui.annotator) return;
+    const canvas = document.getElementById('annotator-canvas');
+    if (!canvas) return;
+
+    ui.annotator.saving = true;
+    renderAnnotatorModal();
+    // Esperar a que redibuje el canvas con los trazos actuales
+    await new Promise(r => setTimeout(r, 40));
+    const finalCanvas = document.getElementById('annotator-canvas');
+    const quality = (window.APP_CONFIG && window.APP_CONFIG.PHOTO_JPEG_QUALITY) || 0.80;
+    const newDataUrl = finalCanvas.toDataURL('image/jpeg', quality);
+    const newBase64 = newDataUrl.split(',')[1];
+
+    const idx = ui.annotator.photoIdx;
+    const oldPhoto = ui.drawerDraft.fotos[idx];
+    const baseSrcOriginal = ui.annotator.baseSrc;
+
+    try {
+      const st = Store.state;
+      const proy = Store.getProyecto(st.selectedProyectoId);
+      const aptoObj = st.unidades.find(u => u.id === st.selectedAptoId);
+
+      // Si la versión anterior era offline, limpiar su registro previo de IndexedDB
+      if (oldPhoto && String(oldPhoto.id || '').startsWith('OFFLINE_IMG_')) {
+        await Api.deleteOfflinePhotoRecord(oldPhoto.id);
+      }
+
+      const up = await Api.uploadOrQueuePhoto({
+        base64Data: newBase64,
+        mimeType: 'image/jpeg',
+        proyecto: proy ? proy.nombre : '',
+        torre: st.selectedTorre,
+        piso: aptoObj ? aptoObj.piso : st.selectedPiso,
+        apto: aptoObj ? aptoObj.apto : '',
+        actividad: ui.openDrawerAct
+      });
+
+      ui.drawerDraft.fotos[idx] = Object.assign({}, up.photo, {
+        _localDataUrl: newDataUrl,
+        _originalDataUrl: baseSrcOriginal
+      });
+      closePhotoAnnotator();
+      renderMain();
+      showToast(up.queuedOffline ? 'Marca aplicada (guardada offline).' : 'Marca aplicada y subida.');
+    } catch (err) {
+      ui.annotator.saving = false;
+      renderAnnotatorModal();
+      alert('Error al guardar la marca: ' + (err.message || err));
+    }
+  }
+
+  function renderLightbox() {
+    const root = document.getElementById('lightbox-root');
+    if (!root) return;
+    if (!ui.lightbox || !ui.lightbox.list || !ui.lightbox.list.length) {
+      root.innerHTML = '';
+      return;
+    }
+    const { list, index } = ui.lightbox;
+    const f = list[index] || list[0];
+    const src = resolvePhotoPreviewSrc(f, true);
+    const hasMany = list.length > 1;
+
+    root.innerHTML = `
+      <div class="lightbox-backdrop" id="lightbox-bg">
+        <div class="lightbox-top">
+          <strong style="font-size:13.5px">${index + 1} / ${list.length} · ${esc(f.nombre || 'Evidencia')}</strong>
+          <div style="display:flex;gap:8px">
+            ${f.url && !String(f.url).startsWith('data:') ? `
+              <a class="btn btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.25);background:rgba(255,255,255,0.12);text-decoration:none" href="${esc(f.url)}" target="_blank" rel="noopener">Abrir en Drive</a>
+            ` : ''}
+            <button class="btn btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.25);background:rgba(255,255,255,0.16)" data-action="close-lightbox">✕ Cerrar</button>
+          </div>
+        </div>
+        <div class="lightbox-stage">
+          ${hasMany ? `<button class="lb-nav prev" data-action="lb-prev" ${index === 0 ? 'disabled style="opacity:.3"' : ''}>‹</button>` : ''}
+          <img src="${esc(src)}" data-file-id="${esc(f.id || '')}" alt="${esc(f.nombre || 'Foto')}">
+          ${hasMany ? `<button class="lb-nav next" data-action="lb-next" ${index === list.length - 1 ? 'disabled style="opacity:.3"' : ''}>›</button>` : ''}
+        </div>
+        <div class="lightbox-caption">
+          ${f.ruta ? `📁 ${esc(f.ruta)}` : 'Desliza hacia los lados para ver más fotos'}
+        </div>
       </div>
     `;
   }
@@ -754,7 +1374,7 @@
                 <div style="font-size:12px;color:var(--muted);margin-top:5px">
                   Contratista: <b>${esc(item.contratista)}</b> · Compromiso: <b>${esc(formatDisplayDate(item.fechaCompromiso))}</b> · Abierto: ${item.diasAbierto} d
                 </div>
-                ${item.comentario ? `<div style="margin-top:6px;padding:6px 8px;background:#f8fafc;border-radius:6px;font-size:13px">${esc(item.comentario).replace(/\n/g, '<br>')}</div>` : ''}
+                ${item.comentario ? `<div class="comment-bubble">${esc(item.comentario).replace(/\n/g, '<br>')}</div>` : ''}
                 ${renderPhotoThumbs(item.fotos, false)}
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px">
                   ${st.editMode ? `
@@ -915,6 +1535,9 @@
         </div>
       </div>
 
+      <!-- Ritmo de Avance Semana tras Semana -->
+      ${renderRitmoSemanalCard(an.ritmoSemanal)}
+
       <!-- Avance por Actividad (Cuellos de botella) -->
       <div class="card">
         <div class="card-header">
@@ -1072,6 +1695,62 @@
     `;
   }
 
+  function renderRitmoSemanalCard(ritmo) {
+    if (!ritmo || !ritmo.semanas || !ritmo.semanas.length) {
+      return `
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Ritmo de Avance Semana a Semana</h3></div>
+          <div class="empty-state" style="padding:14px">Aún no hay historial semanal registrado para graficar el ritmo de producción.</div>
+        </div>
+      `;
+    }
+
+    const maxBar = Math.max(1, ...ritmo.semanas.map(s => Math.max(s.realizados, s.pendientes)));
+    const diff = ritmo.diferenciaSemanal;
+    const diffTxt = diff > 0 ? `+${diff} vs sem. pasada` : (diff < 0 ? `${diff} vs sem. pasada` : 'Igual a sem. pasada');
+    const diffColor = diff > 0 ? 'var(--ok-text)' : (diff < 0 ? 'var(--venc-text)' : 'var(--muted)');
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Ritmo de Avance Semana tras Semana</h3>
+            <div style="font-size:12px;color:var(--muted)">Actividades liberadas (Realizadas) vs. Pendientes detectados en cada semana y avance acumulado.</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:12px">
+            <span class="badge badge-edit">Esta semana: ${ritmo.estaSemanaRealizados} realizadas</span>
+            <span class="badge badge-sync-ok">Sem. anterior: ${ritmo.semanaAnteriorRealizados}</span>
+            <span class="badge badge-sync-ok" style="color:${diffColor};font-weight:700">${esc(diffTxt)}</span>
+            <span class="badge badge-sync-ok">Promedio: ${ritmo.promedioSemanal} / sem</span>
+          </div>
+        </div>
+
+        <div class="weekly-bars-grid">
+          ${ritmo.semanas.map(sem => {
+            const hReal = Math.max(4, Math.round((sem.realizados / maxBar) * 68));
+            const hPend = sem.pendientes > 0 ? Math.max(4, Math.round((sem.pendientes / maxBar) * 68)) : 0;
+            return `
+              <div class="week-col" style="${sem.esActual ? 'border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)' : ''}">
+                <div style="font-size:11px;font-weight:700;color:var(--primary-dark)">${sem.pctAcumulado}% acum.</div>
+                <div class="week-bar-track">
+                  <div class="week-bar realizado" style="height:${hReal}px" title="${sem.realizados} realizadas"></div>
+                  ${hPend > 0 ? `<div class="week-bar pendiente" style="height:${hPend}px" title="${sem.pendientes} pendientes"></div>` : ''}
+                </div>
+                <div style="font-size:12px;font-weight:700">
+                  <span style="color:var(--ok-text)">${sem.realizados}✓</span>
+                  ${sem.pendientes > 0 ? ` <span style="color:var(--pend-text)">${sem.pendientes}!</span>` : ''}
+                </div>
+                <div style="font-size:10.5px;color:var(--muted);margin-top:2px">
+                  ${esc(sem.label)}${sem.esActual ? ' (Actual)' : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
   function renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, vigentes) {
     const acts = proy.actividades || [];
     const cellStyle = estadoKey => {
@@ -1079,7 +1758,7 @@
       if (estadoKey === 'Pendiente') return 'background:var(--pend-bg);color:var(--pend-text)';
       if (estadoKey === 'Vencido')   return 'background:var(--venc-bg);color:var(--venc-text)';
       if (estadoKey === 'N/A')       return 'background:var(--na-bg);color:var(--na-text)';
-      return 'background:#f8fafc;color:#94a3b8';
+      return 'background:var(--mx-empty-bg);color:var(--muted)';
     };
 
     return `
@@ -1116,7 +1795,7 @@
                   <tbody>
                     ${aptosP.map(a => `
                       <tr>
-                        <td class="mx-cell" style="background:#eaf2ff;color:var(--primary-dark)"
+                        <td class="mx-cell" style="background:var(--primary-soft);color:var(--primary-dark)"
                           data-action="go-to-apto-from-list" data-torre="${esc(torreMatriz)}" data-piso="${esc(piso)}" data-apto="${esc(a.id)}">
                           ${esc(a.apto)}
                         </td>
@@ -1645,11 +2324,11 @@
         ${pisosTodos.map(piso => {
           const aptosDeP = todasUnidadesTorre.filter(u => u.piso === piso);
           return `
-            <div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:#fff">
+            <div style="padding:8px 10px;border:1px solid var(--border);border-radius:12px;margin-bottom:8px;background:var(--glass-sub)">
               <div style="font-weight:700;font-size:12.5px;margin-bottom:6px">Piso ${esc(piso)}</div>
               <div style="display:flex;flex-wrap:wrap;gap:10px">
                 ${aptosDeP.map(u => `
-                  <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;border-radius:6px;border:1px solid var(--border);background:${u.activo ? 'var(--ok-bg)' : '#f1f5f9'}">
+                  <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;border-radius:8px;border:1px solid var(--border);background:${u.activo ? 'var(--ok-bg)' : 'var(--na-bg)'}">
                     <input type="checkbox" class="unit-toggle-check" data-id="${esc(u.id)}" ${u.activo ? 'checked' : ''}>
                     Apto ${esc(u.apto)}
                   </label>
@@ -1797,7 +2476,7 @@
                 const vigente = idx === 0;
                 const k = (vigente && Store.isVencido(r)) ? 'Vencido' : (r.estado === 'N/A' ? 'NA' : r.estado);
                 return `
-                  <div style="border:1px solid var(--border);border-radius:8px;padding:10px;background:${vigente ? '#f8fbff' : '#fff'}">
+                  <div style="border:1px solid var(--border);border-radius:12px;padding:10px;background:${vigente ? 'var(--primary-soft)' : 'var(--glass-sub)'}">
                     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
                       <div>
                         <span class="st-pill ${k}">${esc(k === 'NA' ? 'N/A' : k)}</span>
@@ -2007,6 +2686,11 @@
       closeModal();
       return;
     }
+    if (e.target && e.target.id === 'lightbox-bg') {
+      ui.lightbox = null;
+      renderLightbox();
+      return;
+    }
 
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
@@ -2014,9 +2698,155 @@
 
     try {
       switch (action) {
-        case 'switch-tab':
-          ui.openDrawerAct = '';
-          Store.setSelection({ activeTab: btn.dataset.tab });
+        case 'toggle-theme':
+          toggleTheme();
+          break;
+
+        case 'switch-tab': {
+          const curIdx = TAB_ORDER.indexOf(Store.state.activeTab);
+          const nextIdx = TAB_ORDER.indexOf(btn.dataset.tab);
+          switchTabWithAnim(btn.dataset.tab, nextIdx - curIdx);
+          break;
+        }
+
+        case 'toggle-floor-grid':
+          ui.floorGridOpen = !ui.floorGridOpen;
+          if (ui.floorGridOpen) ui.aptoGridOpen = false;
+          renderMain();
+          break;
+
+        case 'toggle-apto-grid':
+          ui.aptoGridOpen = !ui.aptoGridOpen;
+          if (ui.aptoGridOpen) ui.floorGridOpen = false;
+          renderMain();
+          break;
+
+        case 'toggle-act-focus':
+          ui.actFocusOpen = !ui.actFocusOpen;
+          renderMain();
+          break;
+
+        case 'focus-all-acts':
+          ui.focusedActivities = [];
+          ui.selectedActs.clear();
+          renderMain();
+          break;
+
+        case 'toggle-focus-act': {
+          const targetAct = btn.dataset.act;
+          const proy = Store.getProyecto(Store.state.selectedProyectoId);
+          const allActs = (proy && proy.actividades) || [];
+          // Limpiar nombres que no pertenezcan al proyecto actual
+          let current = ui.focusedActivities.filter(a => allActs.includes(a));
+          if (!current.length) {
+            // Estaba en "Todas": con 1 toque aisla únicamente esta actividad
+            current = [targetAct];
+          } else if (current.includes(targetAct)) {
+            current = current.filter(a => a !== targetAct);
+          } else {
+            current.push(targetAct);
+            if (current.length >= allActs.length) current = [];
+          }
+          ui.focusedActivities = current;
+          ui.selectedActs.clear();
+          renderMain();
+          break;
+        }
+
+        case 'open-lightbox': {
+          if (e.target.closest('.thumb-del') || e.target.closest('.thumb-edit')) return;
+          const list = photoGroups[btn.dataset.gid];
+          if (list && list.length) {
+            ui.lightbox = { list, index: Number(btn.dataset.idx) || 0 };
+            renderLightbox();
+          }
+          break;
+        }
+
+        case 'toggle-finding-chip': {
+          const phrase = btn.dataset.text || '';
+          if (!phrase) return;
+          const ta = document.getElementById('drawer-comentario');
+          const curVal = ta ? ta.value : (ui.drawerDraft.comentario || '');
+          const lines = curVal
+            .split('\n')
+            .map(s => s.trim())
+            .filter(Boolean);
+          const idxExist = lines.findIndex(l => l.replace(/^[•\-]\s*/, '').toLowerCase() === phrase.toLowerCase());
+          if (idxExist >= 0) {
+            lines.splice(idxExist, 1);
+          } else {
+            lines.push('• ' + phrase);
+          }
+          ui.drawerDraft.comentario = lines.join('\n');
+          const fcEl = document.getElementById('drawer-compromiso');
+          if (fcEl) ui.drawerDraft.fechaCompromiso = fcEl.value;
+          renderMain();
+          break;
+        }
+
+        case 'toggle-voice':
+          toggleVoiceDictation(btn.dataset.target || 'drawer-comentario');
+          break;
+
+        case 'annotate-drawer-photo':
+          e.stopPropagation();
+          openPhotoAnnotator(Number(btn.dataset.idx));
+          break;
+
+        case 'ann-tool':
+          if (ui.annotator) {
+            ui.annotator.tool = btn.dataset.tool;
+            renderAnnotatorModal();
+          }
+          break;
+
+        case 'ann-color':
+          if (ui.annotator) {
+            ui.annotator.color = btn.dataset.color;
+            renderAnnotatorModal();
+          }
+          break;
+
+        case 'ann-undo':
+          if (ui.annotator && ui.annotator.strokes.length) {
+            ui.annotator.strokes.pop();
+            redrawAnnotatorCanvas();
+          }
+          break;
+
+        case 'ann-clear':
+          if (ui.annotator) {
+            ui.annotator.strokes = [];
+            redrawAnnotatorCanvas();
+          }
+          break;
+
+        case 'ann-cancel':
+          closePhotoAnnotator();
+          break;
+
+        case 'ann-save':
+          await saveAnnotatedPhoto();
+          break;
+
+        case 'close-lightbox':
+          ui.lightbox = null;
+          renderLightbox();
+          break;
+
+        case 'lb-prev':
+          if (ui.lightbox && ui.lightbox.index > 0) {
+            ui.lightbox.index--;
+            renderLightbox();
+          }
+          break;
+
+        case 'lb-next':
+          if (ui.lightbox && ui.lightbox.index < ui.lightbox.list.length - 1) {
+            ui.lightbox.index++;
+            renderLightbox();
+          }
           break;
 
         case 'open-login-modal':
@@ -2072,12 +2902,16 @@
           break;
 
         case 'select-piso':
+          if (!btn.dataset.piso) return;
+          ui.floorGridOpen = false;
+          ui.aptoGridOpen = false;
           ui.openDrawerAct = '';
           ui.selectedActs.clear();
           Store.setSelection({ piso: btn.dataset.piso });
           break;
 
         case 'select-apto':
+          ui.aptoGridOpen = false;
           ui.openDrawerAct = '';
           ui.selectedActs.clear();
           Store.setSelection({ aptoId: btn.dataset.apto });
@@ -2085,6 +2919,7 @@
 
         case 'jump-apto':
           if (!btn.dataset.apto) return;
+          ui.aptoGridOpen = false;
           ui.openDrawerAct = '';
           ui.selectedActs.clear();
           Store.setSelection({ piso: btn.dataset.piso, aptoId: btn.dataset.apto });
@@ -2123,8 +2958,12 @@
           break;
 
         case 'remove-drawer-photo': {
+          e.stopPropagation();
           const idx = Number(btn.dataset.idx);
-          ui.drawerDraft.fotos.splice(idx, 1);
+          const removed = ui.drawerDraft.fotos.splice(idx, 1)[0];
+          if (removed && String(removed.id || '').startsWith('OFFLINE_IMG_')) {
+            Api.deleteOfflinePhotoRecord(removed.id);
+          }
           renderMain();
           break;
         }
@@ -2150,6 +2989,13 @@
             ui.contractorChoiceByAct[st.selectedTorre + '|' + act] = contratistaFinal;
           }
 
+          const cleanFotos = ui.drawerDraft.fotos.map(f => {
+            const copy = Object.assign({}, f);
+            delete copy._localDataUrl;
+            delete copy._originalDataUrl;
+            return copy;
+          });
+
           Store.enqueueReviews([{
             aptoId: st.selectedAptoId,
             actividad: act,
@@ -2157,7 +3003,7 @@
             contratista: contratistaFinal,
             fechaCompromiso: ui.drawerTargetState === 'Pendiente' && fcEl ? fcEl.value : '',
             comentario: comEl ? comEl.value.trim() : '',
-            fotos: ui.drawerDraft.fotos.slice()
+            fotos: cleanFotos
           }]);
 
           ui.openDrawerAct = '';
@@ -2184,7 +3030,7 @@
           const proy = Store.getProyecto(st.selectedProyectoId);
           const { vigentes } = Store.buildProjectIndex(proy.id);
           ui.selectedActs.clear();
-          (proy.actividades || []).forEach(a => {
+          getVisibleActivities(proy).forEach(a => {
             if (!vigentes[st.selectedAptoId + '|' + a]) ui.selectedActs.add(a);
           });
           renderMain();
@@ -2193,7 +3039,7 @@
 
         case 'select-all-acts': {
           const proy = Store.getProyecto(Store.state.selectedProyectoId);
-          (proy.actividades || []).forEach(a => ui.selectedActs.add(a));
+          getVisibleActivities(proy).forEach(a => ui.selectedActs.add(a));
           renderMain();
           break;
         }
@@ -2557,12 +3403,16 @@
       return;
     }
 
-    if (t.id === 'drawer-photo-input' && t.files && t.files[0]) {
-      const file = t.files[0];
-      if (ui.drawerDraft.fotos.length >= window.APP_CONFIG.MAX_PHOTOS_PER_REVIEW) {
-        alert('Máximo ' + window.APP_CONFIG.MAX_PHOTOS_PER_REVIEW + ' fotos por registro.');
+    if ((t.id === 'drawer-camera-input' || t.id === 'drawer-gallery-input') && t.files && t.files.length) {
+      const files = [...t.files];
+      const maxAllowed = (window.APP_CONFIG && window.APP_CONFIG.MAX_PHOTOS_PER_REVIEW) || 20;
+      const availableSlots = maxAllowed - ui.drawerDraft.fotos.length;
+      if (availableSlots <= 0) {
+        alert('Alcanzaste el límite de ' + maxAllowed + ' fotos en este registro.');
         return;
       }
+      const toUpload = files.slice(0, availableSlots);
+
       // Conservar textos actuales antes de re-renderizar
       ui.drawerDraft.comentario = (document.getElementById('drawer-comentario') || {}).value || '';
       const fcEl = document.getElementById('drawer-compromiso');
@@ -2572,24 +3422,36 @@
       renderMain();
 
       try {
-        const compressed = await Api.compressImageFile(file);
         const st = Store.state;
         const proy = Store.getProyecto(st.selectedProyectoId);
         const aptoObj = st.unidades.find(u => u.id === st.selectedAptoId);
 
-        const up = await Api.uploadPhoto({
-          base64Data: compressed.base64Data,
-          mimeType: compressed.mimeType,
-          proyecto: proy ? proy.nombre : '',
-          torre: st.selectedTorre,
-          apto: aptoObj ? aptoObj.apto : '',
-          actividad: ui.openDrawerAct
-        });
-        ui.drawerDraft.fotos.push(up.photo);
+        for (let i = 0; i < toUpload.length; i++) {
+          ui.drawerDraft.uploadProgressText = `Procesando ${i + 1}/${toUpload.length}...`;
+          renderMain();
+          const compressed = await Api.compressImageFile(toUpload[i]);
+          const up = await Api.uploadOrQueuePhoto({
+            base64Data: compressed.base64Data,
+            mimeType: compressed.mimeType,
+            proyecto: proy ? proy.nombre : '',
+            torre: st.selectedTorre,
+            piso: aptoObj ? aptoObj.piso : st.selectedPiso,
+            apto: aptoObj ? aptoObj.apto : '',
+            actividad: ui.openDrawerAct
+          });
+          ui.drawerDraft.fotos.push(Object.assign({}, up.photo, {
+            _localDataUrl: compressed.dataUrl,
+            _originalDataUrl: compressed.dataUrl
+          }));
+          if (up.queuedOffline) {
+            showToast('Sin señal: foto guardada en el celular para subir después.');
+          }
+        }
       } catch (err) {
         alert('No se pudo subir la foto: ' + (err.message || err));
       } finally {
         ui.drawerDraft.uploadingPhoto = false;
+        ui.drawerDraft.uploadProgressText = '';
         renderMain();
       }
       return;
@@ -2714,6 +3576,106 @@
       }
     }
   });
+
+  // Respaldo automático si Google Drive bloquea miniaturas directas en algún navegador móvil
+  document.addEventListener('error', async e => {
+    const img = e.target;
+    if (!img || img.tagName !== 'IMG') return;
+    const fileId = img.dataset.fileId;
+    if (!fileId || fileId.startsWith('LOC_IMG_') || img.dataset.fallbackTried) return;
+    img.dataset.fallbackTried = '1';
+    if (photoDataCache[fileId]) {
+      img.src = photoDataCache[fileId];
+      return;
+    }
+    try {
+      const res = await Api.getPhoto(fileId);
+      if (res && res.dataUrl) {
+        photoDataCache[fileId] = res.dataUrl;
+        img.src = res.dataUrl;
+      }
+    } catch (err) {}
+  }, true);
+
+  // Cerrar menús desplegables Glass al redimensionar o desplazar fuera del menú
+  window.addEventListener('resize', () => {
+    if (activeGlassSelect) closeGlassDropdown();
+  });
+  window.addEventListener('scroll', ev => {
+    if (!activeGlassSelect) return;
+    if (ev.target && ev.target.closest && ev.target.closest('.g-portal-menu')) return;
+    closeGlassDropdown();
+  }, true);
+
+  // Teclado para el visor de fotos y menús desplegables
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && activeGlassSelect) {
+      closeGlassDropdown();
+      return;
+    }
+    if (!ui.lightbox) return;
+    if (e.key === 'Escape') {
+      ui.lightbox = null;
+      renderLightbox();
+    } else if (e.key === 'ArrowLeft' && ui.lightbox.index > 0) {
+      ui.lightbox.index--;
+      renderLightbox();
+    } else if (e.key === 'ArrowRight' && ui.lightbox.index < ui.lightbox.list.length - 1) {
+      ui.lightbox.index++;
+      renderLightbox();
+    }
+  });
+
+  // Gesto Swipe horizontal tipo Instagram en móvil (Cambia fotos en Lightbox o cambia Pestañas)
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchIgnore = false;
+
+  document.addEventListener('touchstart', e => {
+    if (!e.touches || e.touches.length !== 1) {
+      touchIgnore = true;
+      return;
+    }
+    const target = e.target;
+    const inScrollableTable = Boolean(target && target.closest('.table-scroll'));
+    const inEditable = Boolean(target && target.closest('input, textarea, select'));
+    const modalOpen = Boolean(document.getElementById('modal-root').innerHTML.trim());
+    touchIgnore = Boolean(ui.annotator) || (!ui.lightbox && (Boolean(activeGlassSelect) || inScrollableTable || inEditable || modalOpen));
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }, { passive: true });
+
+  document.addEventListener('touchend', e => {
+    if (touchIgnore || !e.changedTouches || !e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    const dy = e.changedTouches[0].clientY - touchStartY;
+
+    // Exigir desplazamiento claramente horizontal
+    if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+
+    // Si el visor de fotos está abierto, cambiar de foto
+    if (ui.lightbox) {
+      if (dx < 0 && ui.lightbox.index < ui.lightbox.list.length - 1) {
+        ui.lightbox.index++;
+        renderLightbox();
+      } else if (dx > 0 && ui.lightbox.index > 0) {
+        ui.lightbox.index--;
+        renderLightbox();
+      }
+      return;
+    }
+
+    // Cambiar de pestaña principal deslizando de costado a costado
+    const curIdx = TAB_ORDER.indexOf(Store.state.activeTab);
+    if (curIdx < 0) return;
+    if (dx < 0 && curIdx < TAB_ORDER.length - 1) {
+      switchTabWithAnim(TAB_ORDER[curIdx + 1], 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (dx > 0 && curIdx > 0) {
+      switchTabWithAnim(TAB_ORDER[curIdx - 1], -1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, { passive: true });
 
   // Suscribir vista al Store e iniciar
   Store.subscribe(render);

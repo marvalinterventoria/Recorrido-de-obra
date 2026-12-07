@@ -3,7 +3,7 @@
   "short_name": "Recorrido Obra",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#f4f6fa",
-  "theme_color": "#0a2540",
+  "background_color": "#e7eef3",
+  "theme_color": "#0e4d64",
   "description": "Control ágil de avance, pendientes y estadísticas de obra conectado a Google Sheets"
 }

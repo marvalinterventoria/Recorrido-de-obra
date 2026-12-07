@@ -48,8 +48,39 @@
 
   function persistQueue() {
     try {
-      localStorage.setItem(QUEUE_KEY, JSON.stringify(state.pendingQueue));
+      // No guardar cadenas base64 pesadas en localStorage cuando la foto está en IndexedDB
+      const slim = state.pendingQueue.map(item => {
+        if (!item.fotos || !item.fotos.length) return item;
+        const slimFotos = item.fotos.map(f => {
+          if (f && String(f.id || '').startsWith('OFFLINE_IMG_')) {
+            return { id: f.id, nombre: f.nombre, ruta: f.ruta, offline: true };
+          }
+          return f;
+        });
+        return Object.assign({}, item, { fotos: slimFotos });
+      });
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(slim));
     } catch (e) {}
+  }
+
+  async function rehydrateOfflinePhotosInQueue() {
+    if (!state.pendingQueue.length || !window.ApiClient.getOfflinePhotoRecord) return;
+    let changed = false;
+    for (const item of state.pendingQueue) {
+      if (!Array.isArray(item.fotos)) continue;
+      for (const f of item.fotos) {
+        if (f && String(f.id || '').startsWith('OFFLINE_IMG_') && !f.thumbUrl) {
+          const rec = await window.ApiClient.getOfflinePhotoRecord(f.id);
+          if (rec && rec.dataUrl) {
+            f.url = rec.dataUrl;
+            f.thumbUrl = rec.dataUrl;
+            f.fullUrl = rec.dataUrl;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) notify();
   }
 
   function loadNavPrefs() {
@@ -120,6 +151,7 @@
       }
     }
 
+    await rehydrateOfflinePhotosInQueue();
     await refreshBootstrap();
 
     // Si quedaron elementos pendientes en cola de una sesión previa y hay modo edición, sincronizar
@@ -309,6 +341,26 @@
     // Tomar instantánea del lote actual
     const batch = state.pendingQueue.slice(0, 40);
     try {
+      // 1. Si hay fotos guardadas offline en IndexedDB, subirlas primero a Google Drive
+      for (const item of batch) {
+        if (!Array.isArray(item.fotos) || !item.fotos.length) continue;
+        for (let i = 0; i < item.fotos.length; i++) {
+          const f = item.fotos[i];
+          if (f && String(f.id || '').startsWith('OFFLINE_IMG_')) {
+            const rec = await window.ApiClient.getOfflinePhotoRecord(f.id);
+            if (rec && rec.payload) {
+              const up = await window.ApiClient.uploadPhoto(rec.payload);
+              if (up && up.photo) {
+                item.fotos[i] = up.photo;
+                await window.ApiClient.deleteOfflinePhotoRecord(f.id);
+                persistQueue();
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Enviar lote de revisiones con los IDs/URLs definitivos de Drive
       const res = await window.ApiClient.saveReviews(batch);
       const sentIds = new Set(batch.map(x => x.id));
 
@@ -648,17 +700,142 @@
       }))
       .sort((a, b) => (b.vencidos - a.vencidos) || (b.pendientes - a.pendientes) || cmpNatural(a.contratista, b.contratista));
 
+    // Ritmo de avance semana tras semana (Lunes a Domingo)
+    const ritmoSemanal = calcularRitmoSemanal(proyectoId, aptosProyecto, actividades);
+
     return {
       resumenGlobal,
       porTorre,
       porPiso,
       porActividad,
       porContratista,
+      ritmoSemanal,
       pendientesAbiertos,
       vigentes,
       porClave,
       aptosProyecto,
       actividades
+    };
+  }
+
+  /**
+   * Calcula la producción y avance acumulado semana tras semana (Lunes - Domingo)
+   */
+  function calcularRitmoSemanal(proyectoId, aptosScope, actividades) {
+    const aptoIdsSet = new Set(aptosScope.map(a => a.id));
+    const actSet = new Set(actividades);
+    const revs = getAllRevisionesProyecto(proyectoId).filter(
+      r => r.estado && aptoIdsSet.has(r.aptoId) && actSet.has(r.actividad) && /^\d{4}-\d{2}-\d{2}/.test(r.fechaHora || '')
+    );
+
+    const weekStartMonday = dateStr => {
+      const parts = dateStr.substring(0, 10).split('-').map(Number);
+      const d = new Date(parts[0], parts[1] - 1, parts[2]);
+      const day = d.getDay(); // 0 Dom, 1 Lun ... 6 Sab
+      const diff = day === 0 ? -6 : 1 - day;
+      d.setDate(d.getDate() + diff);
+      const pad = n => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    };
+
+    const shortLabel = mondayStr => {
+      const parts = mondayStr.split('-').map(Number);
+      const d1 = new Date(parts[0], parts[1] - 1, parts[2]);
+      const d2 = new Date(parts[0], parts[1] - 1, parts[2] + 6);
+      const pad = n => String(n).padStart(2, '0');
+      return pad(d1.getDate()) + '/' + pad(d1.getMonth() + 1) + '–' + pad(d2.getDate()) + '/' + pad(d2.getMonth() + 1);
+    };
+
+    const currentMonday = weekStartMonday(state.today);
+    const prevDateObj = (() => {
+      const p = currentMonday.split('-').map(Number);
+      const d = new Date(p[0], p[1] - 1, p[2] - 7);
+      const pad = n => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    })();
+
+    if (!revs.length) {
+      return {
+        semanas: [],
+        estaSemanaRealizados: 0,
+        semanaAnteriorRealizados: 0,
+        diferenciaSemanal: 0,
+        promedioSemanal: 0
+      };
+    }
+
+    const weeksMap = {};
+    revs.forEach(r => {
+      const wk = weekStartMonday(r.fechaHora);
+      if (!weeksMap[wk]) {
+        weeksMap[wk] = {
+          weekKey: wk,
+          label: shortLabel(wk),
+          realizadosSet: new Set(),
+          pendientesSet: new Set(),
+          eventos: []
+        };
+      }
+      const key = r.aptoId + '|' + r.actividad;
+      if (r.estado === 'Realizado') weeksMap[wk].realizadosSet.add(key);
+      if (r.estado === 'Pendiente') weeksMap[wk].pendientesSet.add(key);
+      weeksMap[wk].eventos.push(r);
+    });
+
+    // Asegurar que la semana actual aparezca para comparar ritmo presente
+    if (!weeksMap[currentMonday]) {
+      weeksMap[currentMonday] = {
+        weekKey: currentMonday,
+        label: shortLabel(currentMonday),
+        realizadosSet: new Set(),
+        pendientesSet: new Set(),
+        eventos: []
+      };
+    }
+
+    const sortedKeys = Object.keys(weeksMap).sort();
+    const estadoAcumulado = {};
+    const totalCeldas = aptosScope.length * actividades.length;
+
+    const todasSemanas = sortedKeys.map(wk => {
+      const w = weeksMap[wk];
+      w.eventos.forEach(r => {
+        estadoAcumulado[r.aptoId + '|' + r.actividad] = r.estado;
+      });
+      let cumRealizado = 0;
+      let cumNa = 0;
+      Object.values(estadoAcumulado).forEach(st => {
+        if (st === 'Realizado') cumRealizado++;
+        else if (st === 'N/A') cumNa++;
+      });
+      const base = totalCeldas - cumNa;
+      const pctAcumulado = base > 0 ? Math.round((cumRealizado / base) * 100) : 0;
+
+      return {
+        weekKey: wk,
+        label: w.label,
+        esActual: wk === currentMonday,
+        realizados: w.realizadosSet.size,
+        pendientes: w.pendientesSet.size,
+        totalRevisiones: w.eventos.length,
+        pctAcumulado
+      };
+    });
+
+    const estaSemanaObj = todasSemanas.find(x => x.weekKey === currentMonday);
+    const semAntObj = todasSemanas.find(x => x.weekKey === prevDateObj);
+    const estaSemanaRealizados = estaSemanaObj ? estaSemanaObj.realizados : 0;
+    const semanaAnteriorRealizados = semAntObj ? semAntObj.realizados : 0;
+    const activas = todasSemanas.filter(x => x.totalRevisiones > 0);
+    const sumaRealizados = activas.reduce((acc, x) => acc + x.realizados, 0);
+    const promedioSemanal = activas.length > 0 ? Math.round((sumaRealizados / activas.length) * 10) / 10 : 0;
+
+    return {
+      semanas: todasSemanas.slice(-8), // Últimas 8 semanas para visualización limpia
+      estaSemanaRealizados,
+      semanaAnteriorRealizados,
+      diferenciaSemanal: estaSemanaRealizados - semanaAnteriorRealizados,
+      promedioSemanal
     };
   }
 
