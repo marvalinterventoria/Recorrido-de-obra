@@ -9,7 +9,8 @@
   const listeners = new Set();
   let syncTimer = null;
   let isSyncing = false;
-  let inFlightQueueIds = new Set();
+  let inFlightQueueSeqs = new Set();
+  let queueEntrySeq = Date.now();
 
   const state = {
     loading: true,
@@ -292,20 +293,23 @@
     state.unidades.forEach(u => { uMap[u.id] = u; });
 
     const now = formatLocalDateTime();
+    const usedIds = [];
     rawItems.forEach((it, idx) => {
       const u = uMap[it.aptoId];
       if (!u) return;
 
       // Reemplazar en la cola local cualquier calificación previa AÚN NO ENVIADA de este mismo apto+actividad
-      // (evita duplicados por clics accidentales corregidos o al completar detalle de un Pendiente recién marcado)
       state.pendingQueue = state.pendingQueue.filter(
-        q => !(q.aptoId === u.id && q.actividad === it.actividad && !inFlightQueueIds.has(q.id))
+        q => !(q.aptoId === u.id && q.actividad === it.actividad && !inFlightQueueSeqs.has(q._queueSeq))
       );
 
-      const id = 'REV_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
+      const id = it.id || ('REV_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 6).toUpperCase());
+      usedIds.push(id);
+      const qSeq = ++queueEntrySeq;
       state.pendingQueue.push({
         id,
-        seq: 1000000 + state.pendingQueue.length,
+        _queueSeq: qSeq,
+        seq: 1000000 + qSeq,
         fechaHora: now,
         fechaHoraCliente: now,
         proyectoId: u.proyectoId,
@@ -328,6 +332,7 @@
     persistQueue();
     notify();
     scheduleSync((window.APP_CONFIG && window.APP_CONFIG.SYNC_DEBOUNCE_MS) || 900);
+    return usedIds;
   }
 
   /**
@@ -392,7 +397,8 @@
 
     // Tomar instantánea del lote actual
     const batch = state.pendingQueue.slice(0, 40);
-    inFlightQueueIds = new Set(batch.map(x => x.id));
+    batch.forEach(x => { if (!x._queueSeq) x._queueSeq = ++queueEntrySeq; });
+    inFlightQueueSeqs = new Set(batch.map(x => x._queueSeq));
     try {
       // 1. Subir en paralelo cualquier foto en espera (reutilizando pre-subidas ya iniciadas)
       const uploadTasks = [];
@@ -421,21 +427,29 @@
 
       // 2. Enviar lote de revisiones con los IDs/URLs definitivos de Drive
       const res = await window.ApiClient.saveReviews(batch);
-      const sentIds = new Set(batch.map(x => x.id));
+      const sentSeqs = new Set(batch.map(x => x._queueSeq));
 
-      // Pasar los registros confirmados al historial local sin tener que recargar toda la hoja
+      // Pasar los registros confirmados al historial local (actualizando en sitio si el ID ya existía)
       const savedRecords = (res.data && res.data.records) ? res.data.records : batch;
-      const baseSeq = state.revisiones.length;
-      savedRecords.forEach((r, i) => {
-        state.revisiones.push(Object.assign({}, r, { seq: baseSeq + i, _optimistic: false }));
+      savedRecords.forEach(r => {
+        const existingIdx = state.revisiones.findIndex(x => x.id && x.id === r.id);
+        if (existingIdx >= 0) {
+          const prevSeq = state.revisiones[existingIdx].seq;
+          state.revisiones[existingIdx] = Object.assign({}, state.revisiones[existingIdx], r, {
+            seq: prevSeq,
+            _optimistic: false
+          });
+        } else {
+          state.revisiones.push(Object.assign({}, r, { seq: state.revisiones.length, _optimistic: false }));
+        }
       });
 
-      state.pendingQueue = state.pendingQueue.filter(x => !sentIds.has(x.id));
+      state.pendingQueue = state.pendingQueue.filter(x => !sentSeqs.has(x._queueSeq));
       persistQueue();
 
       state.syncStatus = 'idle';
       state.syncError = '';
-      inFlightQueueIds.clear();
+      inFlightQueueSeqs.clear();
       isSyncing = false;
       notify();
 
@@ -443,7 +457,7 @@
         scheduleSync(250);
       }
     } catch (err) {
-      inFlightQueueIds.clear();
+      inFlightQueueSeqs.clear();
       isSyncing = false;
       state.syncStatus = 'error';
       state.syncError = err.message || 'Error de red al sincronizar. Quedó guardado en este dispositivo.';
@@ -508,9 +522,14 @@
    * Unifica revisiones confirmadas + cola optimista ordenadas cronológicamente
    */
   function getAllRevisionesProyecto(proyectoId) {
-    const confirmadas = state.revisiones.filter(r => r.proyectoId === proyectoId);
     const enCola = state.pendingQueue.filter(r => r.proyectoId === proyectoId);
-    const todas = confirmadas.concat(enCola);
+    // Si un registro en cola está actualizando un ID ya existente, priorizar la versión más reciente en cola
+    const latestQueuedById = {};
+    enCola.forEach(r => { if (r.id) latestQueuedById[r.id] = r; });
+    const dedupCola = enCola.filter(r => !r.id || latestQueuedById[r.id] === r);
+    const queuedIds = new Set(Object.keys(latestQueuedById));
+    const confirmadas = state.revisiones.filter(r => r.proyectoId === proyectoId && (!r.id || !queuedIds.has(r.id)));
+    const todas = confirmadas.concat(dedupCola);
     return todas.sort((a, b) => {
       const fa = String(a.fechaHora || '');
       const fb = String(b.fechaHora || '');

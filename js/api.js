@@ -529,7 +529,12 @@
           fotos: it.fotos || [],
           inspector: it.inspector || inspector
         };
-        db.revisiones.push(rec);
+        const existingIdx = db.revisiones.findIndex(x => x.id === rec.id);
+        if (existingIdx >= 0) {
+          db.revisiones[existingIdx] = rec;
+        } else {
+          db.revisiones.push(rec);
+        }
         saved.push(rec);
       });
       saveDemoDb(db);

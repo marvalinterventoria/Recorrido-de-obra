@@ -76,7 +76,8 @@
 
     // Generador de Informe PDF (pestaña 4)
     report: {
-      torre: '',
+      proyectoId: '',
+      torresSel: null, // null = selección inicial automática; Array = torres marcadas por el usuario
       pisosSel: [],
       porActividad: false,
       actsSel: [],
@@ -2105,31 +2106,61 @@
   }
 
   /* ==========================================================================
-   * VISTA 4: GENERADOR DE INFORME TÉCNICO EN PDF (Público + Descarga y Envío)
+   * VISTA 4: GENERADOR DE INFORME TÉCNICO EN PDF (1 o múltiples torres)
    * ========================================================================== */
-  function computeReportOptions(proy, torreActiva) {
-    if (!proy || !torreActiva) {
-      return { pisosConInfo: [], actsDisp: [], actsPorPiso: {} };
+  function getActiveReportTowers(proy) {
+    if (!proy) return [];
+    const torres = Store.getTorres(proy.id);
+    if (!torres.length) return [];
+    if (torres.length === 1) {
+      ui.report.proyectoId = proy.id;
+      ui.report.torresSel = [torres[0]];
+      return [torres[0]];
     }
+    if (ui.report.proyectoId !== proy.id || !Array.isArray(ui.report.torresSel)) {
+      const defT = (Store.state.selectedTorre && torres.includes(Store.state.selectedTorre))
+        ? Store.state.selectedTorre
+        : torres[0];
+      ui.report.proyectoId = proy.id;
+      ui.report.torresSel = defT ? [defT] : [];
+    } else {
+      ui.report.torresSel = ui.report.torresSel.filter(t => torres.includes(t));
+    }
+    return ui.report.torresSel;
+  }
+
+  function computeReportOptions(proy, torresActivas) {
+    if (!proy) {
+      return { torresConInfo: new Set(), pisosConInfo: [], pisosSelValidos: [], actsDisp: [] };
+    }
+    const listaTorresProy = Store.getTorres(proy.id);
     const { vigentes, porClave } = Store.buildProjectIndex(proy.id);
     const ordenAct = proy.actividades || [];
-    const pisosTodos = Store.getPisos(proy.id, torreActiva, true);
 
+    const torresConInfo = new Set();
     const pisosSet = new Set();
-    const actsPorPiso = {};
+    const actsPorTorrePiso = {};
+    const setTorresSel = new Set(Array.isArray(torresActivas) ? torresActivas : []);
 
-    pisosTodos.forEach(piso => {
-      const aptos = Store.getAptos(proy.id, torreActiva, piso, true);
-      aptos.forEach(a => {
-        ordenAct.forEach(act => {
-          const key = a.id + '|' + act;
-          const hasVig = Boolean(vigentes[key]);
-          const hadPend = (porClave[key] || []).some(r => r.estado === 'Pendiente');
-          if (hasVig || hadPend) {
-            pisosSet.add(piso);
-            if (!actsPorPiso[piso]) actsPorPiso[piso] = new Set();
-            actsPorPiso[piso].add(act);
-          }
+    listaTorresProy.forEach(tName => {
+      const pisosTodos = Store.getPisos(proy.id, tName, true);
+      pisosTodos.forEach(piso => {
+        const aptos = Store.getAptos(proy.id, tName, piso, true);
+        aptos.forEach(a => {
+          ordenAct.forEach(act => {
+            const key = a.id + '|' + act;
+            const hasVig = Boolean(vigentes[key]);
+            const hadPend = (porClave[key] || []).some(r => r.estado === 'Pendiente');
+            if (hasVig || hadPend) {
+              torresConInfo.add(tName);
+              if (setTorresSel.has(tName)) {
+                pisosSet.add(piso);
+                const tpKey = tName + '|' + piso;
+                if (!actsPorTorrePiso[tpKey]) actsPorTorrePiso[tpKey] = new Set();
+                actsPorTorrePiso[tpKey].add(act);
+              }
+            }
+          });
         });
       });
     });
@@ -2139,15 +2170,17 @@
     const pisosEfectivos = pisosSelValidos.length ? pisosSelValidos : pisosConInfo;
 
     const dispSet = new Set();
-    pisosEfectivos.forEach(p => {
-      const s = actsPorPiso[p];
-      if (s) s.forEach(a => dispSet.add(a));
+    (torresActivas || []).forEach(tName => {
+      pisosEfectivos.forEach(p => {
+        const s = actsPorTorrePiso[tName + '|' + p];
+        if (s) s.forEach(a => dispSet.add(a));
+      });
     });
 
     const actsDisp = ordenAct.filter(a => dispSet.has(a));
     dispSet.forEach(a => { if (!actsDisp.includes(a)) actsDisp.push(a); });
 
-    return { pisosConInfo, pisosSelValidos, actsDisp };
+    return { torresConInfo, pisosConInfo, pisosSelValidos, actsDisp };
   }
 
   function renderInformeView() {
@@ -2157,18 +2190,16 @@
 
     const torres = Store.getTorres(proy.id);
     const rep = ui.report;
-    const torreActiva = (rep.torre && torres.includes(rep.torre))
-      ? rep.torre
-      : (st.selectedTorre && torres.includes(st.selectedTorre) ? st.selectedTorre : (torres[0] || ''));
-    if (rep.torre !== torreActiva) rep.torre = torreActiva;
+    const torresActivas = getActiveReportTowers(proy);
+    const tieneMultiplesTorres = torres.length > 1;
 
-    const { pisosConInfo, pisosSelValidos, actsDisp } = computeReportOptions(proy, torreActiva);
+    const { torresConInfo, pisosConInfo, pisosSelValidos, actsDisp } = computeReportOptions(proy, torresActivas);
     rep.pisosSel = pisosSelValidos;
     rep.actsSel = rep.actsSel.filter(a => actsDisp.includes(a));
 
-    const sinDatosTorre = !torreActiva || pisosConInfo.length === 0;
+    const sinDatosSeleccion = !torresActivas.length || pisosConInfo.length === 0;
     const faltaAct = rep.porActividad && rep.actsSel.length === 0;
-    const canGenerate = !rep.generating && !sinDatosTorre && !faltaAct;
+    const canGenerate = !rep.generating && !sinDatosSeleccion && !faltaAct;
     const canNativeShare = Boolean(navigator.share);
 
     return `
@@ -2183,34 +2214,65 @@
           </div>
         </div>
 
-        <!-- 1. Proyecto y 2. Torre -->
-        <div class="form-grid" style="margin-bottom:12px">
-          <div class="rep-step-card">
+        ${!tieneMultiplesTorres ? `
+          <!-- Proyecto con 1 sola torre: diseño compacto en 2 columnas -->
+          <div class="form-grid" style="margin-bottom:12px">
+            <div class="rep-step-card">
+              <div class="rep-step-title"><span class="rep-step-num">1</span> Proyecto</div>
+              <select id="rep-proyecto" ${rep.generating ? 'disabled' : ''}>
+                ${st.proyectos.map(p => `<option value="${esc(p.id)}" ${p.id === proy.id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="rep-step-card">
+              <div class="rep-step-title"><span class="rep-step-num">2</span> Torre</div>
+              <div style="padding:8.5px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--glass-input);font-weight:700;color:var(--text)">
+                ${torres.length ? esc(torres[0]) : 'Sin torres registradas'}
+              </div>
+            </div>
+          </div>
+        ` : `
+          <!-- Proyecto con múltiples torres: permite seleccionar 1, varias o todas -->
+          <div class="rep-step-card" style="margin-bottom:12px">
             <div class="rep-step-title"><span class="rep-step-num">1</span> Proyecto</div>
             <select id="rep-proyecto" ${rep.generating ? 'disabled' : ''}>
               ${st.proyectos.map(p => `<option value="${esc(p.id)}" ${p.id === proy.id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
             </select>
           </div>
 
-          <div class="rep-step-card">
-            <div class="rep-step-title"><span class="rep-step-num">2</span> Torre</div>
-            <select id="rep-torre" ${!torres.length || rep.generating ? 'disabled' : ''}>
-              ${torres.length
-                ? torres.map(t => `<option value="${esc(t)}" ${t === torreActiva ? 'selected' : ''}>${esc(t)}</option>`).join('')
-                : `<option value="">Sin torres registradas</option>`}
-            </select>
+          <div class="rep-step-card" style="margin-bottom:12px">
+            <div class="rep-step-title"><span class="rep-step-num">2</span> Torres a incluir (${torresActivas.length} de ${torres.length})</div>
+            <div class="rep-step-note">Selecciona una, varias o todas las torres. Si eliges más de una, el PDF incluirá un resumen comparativo consolidado y el detalle de cada torre.</div>
+            <div class="rep-chips-box">
+              ${torres.map(t => {
+                const checked = torresActivas.includes(t);
+                const conDatos = torresConInfo.has(t);
+                return `
+                  <label class="rep-chip ${checked ? 'is-checked' : ''}" title="${conDatos ? 'Tiene avances registrados' : 'Aún sin revisiones'}">
+                    <input type="checkbox" class="rep-torre-chk" value="${esc(t)}" ${checked ? 'checked' : ''} ${rep.generating ? 'disabled' : ''}>
+                    <span>${esc(t)}${!conDatos ? ' (0%)' : ''}</span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+            <div class="rep-quick-links">
+              <button type="button" class="rep-link-btn" data-action="rep-select-all-torres" ${rep.generating ? 'disabled' : ''}>Marcar todas</button>
+              <span>·</span>
+              <button type="button" class="rep-link-btn" data-action="rep-clear-torres" ${rep.generating ? 'disabled' : ''}>Quitar marcas</button>
+            </div>
           </div>
-        </div>
+        `}
 
         <!-- 3. Pisos -->
         <div class="rep-step-card" style="margin-bottom:12px">
           <div class="rep-step-title"><span class="rep-step-num">3</span> Pisos a detallar</div>
-          <div class="rep-step-note">Opcional. Si no marcas ninguno se incluyen todos los pisos que ya tienen información (${pisosConInfo.length}).</div>
+          <div class="rep-step-note">
+            Opcional. Si no marcas ninguno se incluyen todos los pisos que ya tienen información${torresActivas.length > 1 ? ' en cada torre seleccionada' : ` (${pisosConInfo.length})`}.
+          </div>
 
           <div class="rep-chips-box">
-            ${!torreActiva ? `<span class="rep-empty-msg">Escoge una torre</span>` : (
+            ${!torresActivas.length ? `<span class="rep-empty-msg">Selecciona al menos una torre arriba</span>` : (
               !pisosConInfo.length
-                ? `<span class="rep-empty-msg">Esta torre aún no tiene información diligenciada</span>`
+                ? `<span class="rep-empty-msg">${torresActivas.length > 1 ? 'Las torres seleccionadas aún no tienen información diligenciada' : 'Esta torre aún no tiene información diligenciada'}</span>`
                 : pisosConInfo.map(p => {
                     const checked = rep.pisosSel.includes(p);
                     return `
@@ -2339,7 +2401,8 @@
     const st = Store.state;
     const proy = Store.getProyecto(st.selectedProyectoId);
     const rep = ui.report;
-    if (!proy || !rep.torre || rep.generating) return;
+    const torresEnviar = getActiveReportTowers(proy);
+    if (!proy || !torresEnviar.length || rep.generating) return;
 
     rep.generating = true;
     rep.error = '';
@@ -2356,7 +2419,8 @@
 
       const res = await Api.generatePdfReport({
         proyecto: proy.nombre,
-        torre: rep.torre,
+        torres: torresEnviar,
+        torre: torresEnviar[0] || '',
         pisos: pisosEnviar,
         actividades: actsEnviar
       });
@@ -2368,7 +2432,8 @@
 
       let blobUrl = '';
       let pdfFile = null;
-      const fileName = (data && data.fileName) || `Informe_${proy.nombre}_${rep.torre}.pdf`;
+      const torresLabel = torresEnviar.join(', ');
+      const fileName = (data && data.fileName) || `Informe_${proy.nombre}_${torresEnviar.join('-')}.pdf`;
       if (data && data.base64Pdf) {
         try {
           const blob = base64ToPdfBlob(data.base64Pdf);
@@ -2393,7 +2458,7 @@
         pdfFile,
         avisos: (data && data.avisos) || [],
         generatedAt: horaTxt,
-        resumen: `${proy.nombre} · ${rep.torre} · ${pisosTxt} · ${actsTxt}`
+        resumen: `${proy.nombre} · ${torresLabel} · ${pisosTxt} · ${actsTxt}`
       };
       showToast('Informe PDF generado con éxito.');
     } catch (err) {
@@ -3205,6 +3270,8 @@
     ui.openDrawerAct = act;
     ui.drawerTargetState = tState;
     ui.drawerDraft = {
+      editingRecordId: (opts && opts.editingRecordId) || (sameExistingState && vig && vig.id ? vig.id : ''),
+      editingBaseState: (opts && opts.editingBaseState) || (sameExistingState ? tState : ''),
       comentario: sameExistingState ? (vig.comentario || '') : '',
       contratista: selContr,
       contratistaCustom: customContr,
@@ -3379,9 +3446,33 @@
           break;
         }
 
+        case 'rep-select-all-torres': {
+          const proy = Store.getProyecto(Store.state.selectedProyectoId);
+          if (proy) {
+            ui.report.proyectoId = proy.id;
+            ui.report.torresSel = Store.getTorres(proy.id);
+            ui.report.error = '';
+            renderMain();
+          }
+          break;
+        }
+
+        case 'rep-clear-torres': {
+          const proy = Store.getProyecto(Store.state.selectedProyectoId);
+          if (proy) {
+            ui.report.proyectoId = proy.id;
+            ui.report.torresSel = [];
+            ui.report.pisosSel = [];
+            ui.report.actsSel = [];
+            ui.report.error = '';
+            renderMain();
+          }
+          break;
+        }
+
         case 'rep-select-all-pisos': {
           const proy = Store.getProyecto(Store.state.selectedProyectoId);
-          const { pisosConInfo } = computeReportOptions(proy, ui.report.torre);
+          const { pisosConInfo } = computeReportOptions(proy, getActiveReportTowers(proy));
           ui.report.pisosSel = pisosConInfo.slice();
           renderMain();
           break;
@@ -3394,7 +3485,7 @@
 
         case 'rep-select-all-acts': {
           const proy = Store.getProyecto(Store.state.selectedProyectoId);
-          const { actsDisp } = computeReportOptions(proy, ui.report.torre);
+          const { actsDisp } = computeReportOptions(proy, getActiveReportTowers(proy));
           ui.report.actsSel = actsDisp.slice();
           renderMain();
           break;
@@ -3681,12 +3772,18 @@
           }
 
           // 2. Estaba sin revisar o en otro estado (ej. clic accidental en Realizado o N/A):
-          //    Reemplaza de inmediato el estado a Pendiente y abre el cajón para detallar nota/foto opcional.
+          //    Guarda de inmediato con un único ID_Registro que el formulario reutilizará al agregar nota/foto (evita doble Pendiente en historial).
           const contr = resolveDefaultContractorFor(proy, st.selectedTorre, act, vig);
           const comp = defaultCommitmentDate(7);
-          openActivityDrawer(act, 'Pendiente', { skipRender: true });
+          const recId = 'REV_' + Date.now() + '_0_' + Math.random().toString(36).substring(2, 6).toUpperCase();
+          openActivityDrawer(act, 'Pendiente', {
+            skipRender: true,
+            editingRecordId: recId,
+            editingBaseState: 'Pendiente'
+          });
           ui.drawerDraft.fechaCompromiso = comp;
           Store.enqueueReviews([{
+            id: recId,
             aptoId: st.selectedAptoId,
             actividad: act,
             estado: 'Pendiente',
@@ -3752,7 +3849,12 @@
             return copy;
           });
 
+          const reuseId = (ui.drawerDraft.editingRecordId && ui.drawerTargetState === ui.drawerDraft.editingBaseState)
+            ? ui.drawerDraft.editingRecordId
+            : '';
+
           Store.enqueueReviews([{
+            id: reuseId || undefined,
             aptoId: st.selectedAptoId,
             actividad: act,
             estado: ui.drawerTargetState,
@@ -4153,7 +4255,8 @@
       ui.openDrawerAct = '';
       ui.addTowerDraft.nombre = '';
       if (t.id === 'rep-proyecto') {
-        ui.report.torre = '';
+        ui.report.proyectoId = t.value;
+        ui.report.torresSel = null;
         ui.report.pisosSel = [];
         ui.report.actsSel = [];
         ui.report.error = '';
@@ -4267,10 +4370,9 @@
     }
 
     // Controles en Pestaña 4: Informe PDF
-    if (t.id === 'rep-torre') {
-      ui.report.torre = t.value;
-      ui.report.pisosSel = [];
-      ui.report.actsSel = [];
+    if (t.classList.contains('rep-torre-chk')) {
+      ui.report.proyectoId = Store.state.selectedProyectoId;
+      ui.report.torresSel = [...document.querySelectorAll('.rep-torre-chk:checked')].map(c => c.value);
       ui.report.error = '';
       renderMain();
       return;
