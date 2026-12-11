@@ -6,7 +6,7 @@
   const Store = window.AppStore;
   const Api = window.ApiClient;
 
-  const TAB_ORDER = ['recorrido', 'pendientes', 'estadisticas', 'config'];
+  const TAB_ORDER = ['recorrido', 'pendientes', 'estadisticas', 'informe'];
   let photoGroups = {};
   let photoGroupSeq = 0;
   const photoDataCache = {};
@@ -14,6 +14,7 @@
 
   // Estado efímero de la interfaz (no requiere ir al servidor)
   const ui = {
+    prevMainTab: 'recorrido',
     // Recorrido: selectores desplegables de pisos, aptos y filtro de actividades
     floorGridOpen: false,
     aptoGridOpen: localStorage.getItem('ro_apto_grid_open') === '1',
@@ -43,6 +44,7 @@
     statsTorre: '__ALL__',
     statsActividad: '__ALL__',
     statsChartMode: 'ritmo', // 'ritmo' | 'acumulado'
+    statsMostrarVacios: false,
 
     // Filtros en pestaña Pendientes
     pendTorre: '__ALL__',
@@ -70,7 +72,18 @@
     },
 
     // Alcance de edición de contratistas ('General' o nombre de torre)
-    asigScope: 'General'
+    asigScope: 'General',
+
+    // Generador de Informe PDF (pestaña 4)
+    report: {
+      torre: '',
+      pisosSel: [],
+      porActividad: false,
+      actsSel: [],
+      generating: false,
+      error: '',
+      result: null
+    }
   };
 
   function createTowerSpecDraft(index1Based) {
@@ -192,6 +205,9 @@
 
   function switchTabWithAnim(nextTab, direction) {
     if (!nextTab || nextTab === Store.state.activeTab) return;
+    if (nextTab !== 'config') {
+      ui.prevMainTab = nextTab;
+    }
     ui.openDrawerAct = '';
     Store.setSelection({ activeTab: nextTab });
     const main = document.getElementById('app-main');
@@ -246,6 +262,9 @@
       ? `<button class="btn btn-sm pwa-install-btn" data-action="install-pwa" title="Instalar app con ícono en tu celular">📲 Instalar</button>`
       : '';
 
+    const gearIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+    const isConfigActive = st.activeTab === 'config';
+
     el.innerHTML = `
       <div class="brand">
         <span class="brand-title">Recorrido de Obra</span>
@@ -257,6 +276,7 @@
         ${installBtn}
         <button class="btn btn-sm" data-action="refresh-data" title="Recargar datos">↻</button>
         <button class="theme-btn" data-action="toggle-theme" title="Cambiar tema Claro / Oscuro">${themeIcon}</button>
+        <button class="theme-btn ${isConfigActive ? 'is-active' : ''}" data-action="toggle-config-view" title="Configuración de proyectos, torres y contraseñas">${gearIcon}</button>
         ${authBtn}
       </div>
     `;
@@ -298,10 +318,10 @@
         icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>'
       },
       {
-        id: 'config',
-        label: '4. Configuración',
-        shortLabel: 'Config',
-        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
+        id: 'informe',
+        label: '4. Informe PDF',
+        shortLabel: 'Informe',
+        icon: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>'
       }
     ];
 
@@ -451,6 +471,8 @@
       main.innerHTML = renderPendientesView();
     } else if (st.activeTab === 'estadisticas') {
       main.innerHTML = renderEstadisticasView();
+    } else if (st.activeTab === 'informe') {
+      main.innerHTML = renderInformeView();
     } else if (st.activeTab === 'config') {
       main.innerHTML = renderConfigView();
     }
@@ -466,12 +488,12 @@
         <h2 style="margin-top:0;color:var(--primary-dark)">Aún no hay proyectos registrados</h2>
         <p style="max-width:520px;margin:8px auto 18px">
           ${st.editMode
-            ? 'Ve a la pestaña de Configuración para crear tu primer proyecto con sus torres, pisos, apartamentos y contratistas.'
+            ? 'Toca el botón de Configuración (⚙️ arriba a la derecha) o el botón de abajo para crear tu primer proyecto con sus torres, pisos, apartamentos y contratistas.'
             : 'Habilita el Modo Edición con la contraseña única para crear el primer proyecto desde la aplicación.'}
         </p>
         <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center">
           ${st.editMode
-            ? `<button class="btn btn-primary" data-action="switch-tab" data-tab="config">Crear primer proyecto</button>`
+            ? `<button class="btn btn-primary" data-action="toggle-config-view">⚙️ Crear primer proyecto</button>`
             : `<button class="btn btn-primary" data-action="open-login-modal">Habilitar edición para crear proyecto</button>`}
           ${local ? `<button class="btn" data-action="seed-demo-project">Cargar proyecto de ejemplo (Prueba rápida)</button>` : ''}
         </div>
@@ -680,29 +702,35 @@
               </div>
             </div>
 
-            ${st.editMode ? `
-              <div class="state-btns">
-                <button class="q-btn realizado ${vig && vig.estado === 'Realizado' ? 'active' : ''}"
-                  data-action="quick-rate" data-act="${esc(act)}" data-estado="Realizado"
-                  title="${vig && vig.estado === 'Realizado' ? 'Toca de nuevo para deseleccionar' : 'Marcar Realizado'}">
-                  ✓ Realizado
-                </button>
-                <button class="q-btn pendiente ${(vig && vig.estado === 'Pendiente') || (isDrawerOpen && ui.drawerTargetState === 'Pendiente') ? 'active' : ''}"
-                  data-action="toggle-pendiente-btn" data-act="${esc(act)}"
-                  title="${vig && vig.estado === 'Pendiente' ? 'Toca de nuevo para deseleccionar' : 'Marcar Pendiente'}">
-                  ! Pendiente
-                </button>
-                <button class="q-btn na ${vig && vig.estado === 'N/A' ? 'active' : ''}"
-                  data-action="quick-rate" data-act="${esc(act)}" data-estado="N/A"
-                  title="${vig && vig.estado === 'N/A' ? 'Toca de nuevo para deseleccionar' : 'Marcar N/A'}">
-                  — N/A
-                </button>
-                <button class="btn btn-sm btn-note-extra" title="Agregar o editar comentario y fotos"
-                  data-action="open-drawer" data-act="${esc(act)}" data-estado="${esc(vig ? vig.estado : 'Realizado')}">
-                  + Nota / Foto
-                </button>
-              </div>
-            ` : ''}
+            ${st.editMode ? (() => {
+              // Exclusión mutua estricta: jamás puede haber dos botones de estado iluminados al mismo tiempo
+              const activeBtnState = isDrawerOpen
+                ? ui.drawerTargetState
+                : (vig ? vig.estado : '');
+              return `
+                <div class="state-btns">
+                  <button class="q-btn realizado ${activeBtnState === 'Realizado' ? 'active' : ''}"
+                    data-action="quick-rate" data-act="${esc(act)}" data-estado="Realizado"
+                    title="${vig && vig.estado === 'Realizado' ? 'Toca de nuevo para deseleccionar' : 'Marcar Realizado'}">
+                    ✓ Realizado
+                  </button>
+                  <button class="q-btn pendiente ${activeBtnState === 'Pendiente' ? 'active' : ''}"
+                    data-action="toggle-pendiente-btn" data-act="${esc(act)}"
+                    title="${vig && vig.estado === 'Pendiente' ? 'Toca de nuevo para deseleccionar' : 'Marcar Pendiente'}">
+                    ! Pendiente
+                  </button>
+                  <button class="q-btn na ${activeBtnState === 'N/A' ? 'active' : ''}"
+                    data-action="quick-rate" data-act="${esc(act)}" data-estado="N/A"
+                    title="${vig && vig.estado === 'N/A' ? 'Toca de nuevo para deseleccionar' : 'Marcar N/A'}">
+                    — N/A
+                  </button>
+                  <button class="btn btn-sm btn-note-extra" title="Agregar o editar comentario y fotos"
+                    data-action="open-drawer" data-act="${esc(act)}" data-estado="${esc(vig ? vig.estado : 'Realizado')}">
+                    + Nota / Foto
+                  </button>
+                </div>
+              `;
+            })() : ''}
           </div>
 
           ${isDrawerOpen ? renderActivityDrawer(proy, aptoActual, act, contratistasAsignados) : ''}
@@ -952,7 +980,7 @@
           </div>
 
           <div style="display:flex;gap:8px">
-            <button class="btn" data-action="close-drawer">Cancelar</button>
+            <button class="btn" data-action="close-drawer">Cerrar</button>
             <button class="btn btn-primary" ${d.uploadingPhoto ? 'disabled' : ''} data-action="save-drawer" data-act="${esc(act)}">
               Guardar ${esc(ui.drawerTargetState)}
             </button>
@@ -1572,160 +1600,205 @@
       <!-- Ritmo de Avance Semana tras Semana -->
       ${renderRitmoSemanalCard(an.ritmoSemanal)}
 
-      <!-- Avance por Actividad (Cuellos de botella) -->
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Avance por Actividad</h3>
-        </div>
-        <div class="table-scroll">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th width="26%">Actividad</th>
-                <th width="30%">Avance</th>
-                <th>Realizado</th>
-                <th>Pendiente</th>
-                <th>Vencidos</th>
-                <th>N/A</th>
-                <th>Sin revisar</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${an.porActividad.map(x => `
-                <tr>
-                  <td><strong>${esc(x.actividad)}</strong></td>
-                  <td>
-                    <div style="display:flex;align-items:center;gap:8px">
-                      <div class="prog-wrap"><div class="prog-fill" style="width:${x.pct}%"></div></div>
-                      <strong style="min-width:38px">${x.pct}%</strong>
-                    </div>
-                  </td>
-                  <td>${x.realizado}</td>
-                  <td>${x.pendiente}</td>
-                  <td style="color:${x.vencido ? 'var(--venc-text)' : 'inherit'};font-weight:${x.vencido ? '700' : '400'}">${x.vencido}</td>
-                  <td>${x.na}</td>
-                  <td>${x.sinRevisar}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      ${(() => {
+        const tieneInfo = row => (row.realizado + row.pendiente + (row.na || 0)) > 0;
+        const actsTabla = ui.statsMostrarVacios ? an.porActividad : an.porActividad.filter(tieneInfo);
+        const torresTabla = ui.statsMostrarVacios ? an.porTorre : an.porTorre.filter(tieneInfo);
+        const pisosTabla = ui.statsMostrarVacios ? an.porPiso : an.porPiso.filter(tieneInfo);
 
-      <!-- Comparativa por Torre (si aplica) y por Piso -->
-      ${!filtroTorre && an.porTorre.length > 1 ? `
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Comparativa por Torre</h3></div>
-          <div class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Torre</th>
-                  <th>Aptos 100%</th>
-                  <th width="28%">Avance</th>
-                  <th>Realizado</th>
-                  <th>Pendiente</th>
-                  <th>Vencidos</th>
-                  <th>Sin revisar</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${an.porTorre.map(t => `
-                  <tr>
-                    <td><strong>${esc(t.torre)}</strong></td>
-                    <td>${t.aptosCompletos} / ${t.totalAptos}</td>
-                    <td>
-                      <div style="display:flex;align-items:center;gap:8px">
-                        <div class="prog-wrap"><div class="prog-fill" style="width:${t.pct}%"></div></div>
-                        <strong>${t.pct}%</strong>
-                      </div>
-                    </td>
-                    <td>${t.realizado}</td>
-                    <td>${t.pendiente}</td>
-                    <td style="color:${t.vencido ? 'var(--venc-text)' : 'inherit'};font-weight:${t.vencido ? '700' : '400'}">${t.vencido}</td>
-                    <td>${t.sinRevisar}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
+        const actsOcultas = an.porActividad.length - actsTabla.length;
+        const pisosOcultos = an.porPiso.length - pisosTabla.length;
+        const resumenOcultos = [];
+        if (pisosOcultos > 0) resumenOcultos.push(`${pisosOcultos} piso(s) sin iniciar`);
+        if (actsOcultas > 0) resumenOcultos.push(`${actsOcultas} actividad(es) sin iniciar`);
+
+        const toggleBarHtml = `
+          <div class="card" style="padding:10px 13px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+            <span style="font-size:12px;color:var(--muted)">
+              ${ui.statsMostrarVacios
+                ? 'Mostrando todos los pisos y actividades (incluyendo los que aún no tienen revisiones).'
+                : `Mostrando solo tablas, pisos y columnas con datos revisados${resumenOcultos.length ? ` (${esc(resumenOcultos.join(' · '))} ocultos)` : ''}.`}
+            </span>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer">
+              <input type="checkbox" id="stats-mostrar-vacios" ${ui.statsMostrarVacios ? 'checked' : ''}>
+              Mostrar también en 0%
+            </label>
           </div>
-        </div>
-      ` : ''}
+        `;
 
-      <div class="card">
-        <div class="card-header"><h3 class="card-title">Avance por Piso ${filtroTorre ? '· ' + esc(filtroTorre) : ''}</h3></div>
-        <div class="table-scroll">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Piso</th>
-                <th>Aptos 100%</th>
-                <th width="28%">Avance</th>
-                <th>Realizado</th>
-                <th>Pendiente</th>
-                <th>Vencidos</th>
-                <th>N/A</th>
-                <th>Sin revisar</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${an.porPiso.map(p => `
-                <tr>
-                  <td><strong>Piso ${esc(p.piso)}</strong></td>
-                  <td>${p.aptosCompletos} / ${p.totalAptos}</td>
-                  <td>
-                    <div style="display:flex;align-items:center;gap:8px">
-                      <div class="prog-wrap"><div class="prog-fill" style="width:${p.pct}%"></div></div>
-                      <strong>${p.pct}%</strong>
-                    </div>
-                  </td>
-                  <td>${p.realizado}</td>
-                  <td>${p.pendiente}</td>
-                  <td style="color:${p.vencido ? 'var(--venc-text)' : 'inherit'};font-weight:${p.vencido ? '700' : '400'}">${p.vencido}</td>
-                  <td>${p.na}</td>
-                  <td>${p.sinRevisar}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        if (!ui.statsMostrarVacios && !actsTabla.length && !pisosTabla.length) {
+          return toggleBarHtml + `
+            <div class="card empty-state">
+              Aún no hay apartamentos revisados para esta selección.<br>
+              <span style="font-size:12px">Activa «Mostrar también en 0%» arriba si deseas ver la estructura completa sin diligenciar.</span>
+            </div>
+          `;
+        }
 
-      <!-- Control por Contratista -->
-      <div class="card">
-        <div class="card-header"><h3 class="card-title">Seguimiento por Contratista</h3></div>
-        ${!an.porContratista.length ? `<div class="empty-state">Aún no hay calificaciones registradas.</div>` : `
-          <div class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Contratista</th>
-                  <th>Actividades Realizadas</th>
-                  <th>Pendientes Abiertos</th>
-                  <th>Pendientes Vencidos</th>
-                  <th>Pendientes Cerrados</th>
-                  <th>Tiempo Promedio Cierre</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${an.porContratista.map(c => `
-                  <tr>
-                    <td><strong>${esc(c.contratista)}</strong></td>
-                    <td>${c.realizados}</td>
-                    <td>${c.pendientes}</td>
-                    <td style="color:${c.vencidos ? 'var(--venc-text)' : 'inherit'};font-weight:${c.vencidos ? '700' : '400'}">${c.vencidos}</td>
-                    <td>${c.cerradosCount}</td>
-                    <td>${c.promedioDiasCierre !== null ? c.promedioDiasCierre + ' días' : '—'}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        `}
-      </div>
+        return `
+          ${toggleBarHtml}
 
-      <!-- Matriz Visual Piso x Apartamento x Actividad -->
-      ${torreMatriz ? renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, an.vigentes, an.actividades) : ''}
+          <!-- Avance por Actividad (solo actividades con información salvo que el switch esté activo) -->
+          ${actsTabla.length ? `
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Avance por Actividad</h3>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th width="26%">Actividad</th>
+                      <th width="30%">Avance</th>
+                      <th>Realizado</th>
+                      <th>Pendiente</th>
+                      <th>Vencidos</th>
+                      <th>N/A</th>
+                      <th>Sin revisar</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${actsTabla.map(x => `
+                      <tr>
+                        <td><strong>${esc(x.actividad)}</strong></td>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:8px">
+                            <div class="prog-wrap"><div class="prog-fill" style="width:${x.pct}%"></div></div>
+                            <strong style="min-width:38px">${x.pct}%</strong>
+                          </div>
+                        </td>
+                        <td>${x.realizado}</td>
+                        <td>${x.pendiente}</td>
+                        <td style="color:${x.vencido ? 'var(--venc-text)' : 'inherit'};font-weight:${x.vencido ? '700' : '400'}">${x.vencido}</td>
+                        <td>${x.na}</td>
+                        <td>${x.sinRevisar}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Comparativa por Torre (si aplica y tiene información) -->
+          ${!filtroTorre && an.porTorre.length > 1 && torresTabla.length ? `
+            <div class="card">
+              <div class="card-header"><h3 class="card-title">Comparativa por Torre</h3></div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Torre</th>
+                      <th>Aptos 100%</th>
+                      <th width="28%">Avance</th>
+                      <th>Realizado</th>
+                      <th>Pendiente</th>
+                      <th>Vencidos</th>
+                      <th>Sin revisar</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${torresTabla.map(t => `
+                      <tr>
+                        <td><strong>${esc(t.torre)}</strong></td>
+                        <td>${t.aptosCompletos} / ${t.totalAptos}</td>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:8px">
+                            <div class="prog-wrap"><div class="prog-fill" style="width:${t.pct}%"></div></div>
+                            <strong>${t.pct}%</strong>
+                          </div>
+                        </td>
+                        <td>${t.realizado}</td>
+                        <td>${t.pendiente}</td>
+                        <td style="color:${t.vencido ? 'var(--venc-text)' : 'inherit'};font-weight:${t.vencido ? '700' : '400'}">${t.vencido}</td>
+                        <td>${t.sinRevisar}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Avance por Piso (solo pisos con información) -->
+          ${pisosTabla.length ? `
+            <div class="card">
+              <div class="card-header"><h3 class="card-title">Avance por Piso ${filtroTorre ? '· ' + esc(filtroTorre) : ''}</h3></div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Piso</th>
+                      <th>Aptos 100%</th>
+                      <th width="28%">Avance</th>
+                      <th>Realizado</th>
+                      <th>Pendiente</th>
+                      <th>Vencidos</th>
+                      <th>N/A</th>
+                      <th>Sin revisar</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${pisosTabla.map(p => `
+                      <tr>
+                        <td><strong>Piso ${esc(p.piso)}</strong></td>
+                        <td>${p.aptosCompletos} / ${p.totalAptos}</td>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:8px">
+                            <div class="prog-wrap"><div class="prog-fill" style="width:${p.pct}%"></div></div>
+                            <strong>${p.pct}%</strong>
+                          </div>
+                        </td>
+                        <td>${p.realizado}</td>
+                        <td>${p.pendiente}</td>
+                        <td style="color:${p.vencido ? 'var(--venc-text)' : 'inherit'};font-weight:${p.vencido ? '700' : '400'}">${p.vencido}</td>
+                        <td>${p.na}</td>
+                        <td>${p.sinRevisar}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Control por Contratista -->
+          ${an.porContratista.length ? `
+            <div class="card">
+              <div class="card-header"><h3 class="card-title">Seguimiento por Contratista</h3></div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Contratista</th>
+                      <th>Actividades Realizadas</th>
+                      <th>Pendientes Abiertos</th>
+                      <th>Pendientes Vencidos</th>
+                      <th>Pendientes Cerrados</th>
+                      <th>Tiempo Promedio Cierre</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${an.porContratista.map(c => `
+                      <tr>
+                        <td><strong>${esc(c.contratista)}</strong></td>
+                        <td>${c.realizados}</td>
+                        <td>${c.pendientes}</td>
+                        <td style="color:${c.vencidos ? 'var(--venc-text)' : 'inherit'};font-weight:${c.vencidos ? '700' : '400'}">${c.vencidos}</td>
+                        <td>${c.cerradosCount}</td>
+                        <td>${c.promedioDiasCierre !== null ? c.promedioDiasCierre + ' días' : '—'}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Matriz Visual Piso x Apartamento x Actividad -->
+          ${torreMatriz ? renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, an.vigentes, an.actividades) : ''}
+        `;
+      })()}
     `;
   }
 
@@ -1924,7 +1997,26 @@
   }
 
   function renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, vigentes, actsFiltradas) {
-    const acts = (actsFiltradas && actsFiltradas.length) ? actsFiltradas : (proy.actividades || []);
+    const actsBase = (actsFiltradas && actsFiltradas.length) ? actsFiltradas : (proy.actividades || []);
+    const aptosPorPiso = {};
+    const todosAptosTorre = [];
+    pisosMatriz.forEach(piso => {
+      const lista = Store.getAptos(proy.id, torreMatriz, piso, true);
+      aptosPorPiso[piso] = lista;
+      todosAptosTorre.push(...lista);
+    });
+
+    // Condicionar columnas y pisos a aquellos que ya tengan al menos 1 registro vigente
+    const acts = ui.statsMostrarVacios
+      ? actsBase
+      : actsBase.filter(act => todosAptosTorre.some(a => Boolean(vigentes[a.id + '|' + act])));
+
+    const pisosVisibles = ui.statsMostrarVacios
+      ? pisosMatriz
+      : pisosMatriz.filter(piso =>
+          (aptosPorPiso[piso] || []).some(a => actsBase.some(act => Boolean(vigentes[a.id + '|' + act])))
+        );
+
     const cellStyle = estadoKey => {
       if (estadoKey === 'Realizado') return 'background:var(--ok-bg);color:var(--ok-text)';
       if (estadoKey === 'Pendiente') return 'background:var(--pend-bg);color:var(--pend-text)';
@@ -1933,6 +2025,27 @@
       return 'background:var(--mx-empty-bg);color:var(--muted)';
     };
 
+    const torreSelectorHtml = (!ui.statsTorre || ui.statsTorre === '__ALL__') && torres.length > 1 ? `
+      <select id="matrix-torre-switch" style="width:auto">
+        ${torres.map(t => `<option value="${esc(t)}" ${t === torreMatriz ? 'selected' : ''}>Ver ${esc(t)}</option>`).join('')}
+      </select>
+    ` : '';
+
+    if (!pisosVisibles.length || !acts.length) {
+      if (!torreSelectorHtml) return '';
+      return `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Matriz de Estado por Apartamento · ${esc(torreMatriz)}</h3>
+              <div style="font-size:12px;color:var(--muted)">Esta torre aún no tiene apartamentos revisados en la selección actual.</div>
+            </div>
+            ${torreSelectorHtml}
+          </div>
+        </div>
+      `;
+    }
+
     return `
       <div class="card">
         <div class="card-header">
@@ -1940,16 +2053,13 @@
             <h3 class="card-title">Matriz de Estado por Apartamento · ${esc(torreMatriz)}</h3>
             <div style="font-size:12px;color:var(--muted)">Haz clic en cualquier apartamento o celda para ir directo a revisarlo.</div>
           </div>
-          ${!ui.statsTorre || ui.statsTorre === '__ALL__' ? (torres.length > 1 ? `
-            <select id="matrix-torre-switch" style="width:auto">
-              ${torres.map(t => `<option value="${esc(t)}" ${t === torreMatriz ? 'selected' : ''}>Ver ${esc(t)}</option>`).join('')}
-            </select>
-          ` : '') : ''}
+          ${torreSelectorHtml}
         </div>
 
-        ${pisosMatriz.map(piso => {
-          const aptosP = Store.getAptos(proy.id, torreMatriz, piso, true);
-          const cnt = Store.calcularConteo(aptosP, acts, vigentes);
+        ${pisosVisibles.map(piso => {
+          const aptosP = aptosPorPiso[piso] || [];
+          // El avance del piso se calcula sobre actsBase para reflejar el avance real del piso
+          const cnt = Store.calcularConteo(aptosP, actsBase, vigentes);
           return `
             <div style="margin-bottom:14px">
               <div style="background:var(--primary-soft);padding:6px 10px;border-left:4px solid var(--primary);display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px">
@@ -1995,15 +2105,361 @@
   }
 
   /* ==========================================================================
-   * VISTA 4: CONFIGURACIÓN (Proyectos, Torres, Piso 1, Actividades, Contratistas)
+   * VISTA 4: GENERADOR DE INFORME TÉCNICO EN PDF (Público + Descarga y Envío)
+   * ========================================================================== */
+  function computeReportOptions(proy, torreActiva) {
+    if (!proy || !torreActiva) {
+      return { pisosConInfo: [], actsDisp: [], actsPorPiso: {} };
+    }
+    const { vigentes, porClave } = Store.buildProjectIndex(proy.id);
+    const ordenAct = proy.actividades || [];
+    const pisosTodos = Store.getPisos(proy.id, torreActiva, true);
+
+    const pisosSet = new Set();
+    const actsPorPiso = {};
+
+    pisosTodos.forEach(piso => {
+      const aptos = Store.getAptos(proy.id, torreActiva, piso, true);
+      aptos.forEach(a => {
+        ordenAct.forEach(act => {
+          const key = a.id + '|' + act;
+          const hasVig = Boolean(vigentes[key]);
+          const hadPend = (porClave[key] || []).some(r => r.estado === 'Pendiente');
+          if (hasVig || hadPend) {
+            pisosSet.add(piso);
+            if (!actsPorPiso[piso]) actsPorPiso[piso] = new Set();
+            actsPorPiso[piso].add(act);
+          }
+        });
+      });
+    });
+
+    const pisosConInfo = [...pisosSet].sort(Store.cmpNatural);
+    const pisosSelValidos = ui.report.pisosSel.filter(p => pisosConInfo.includes(p));
+    const pisosEfectivos = pisosSelValidos.length ? pisosSelValidos : pisosConInfo;
+
+    const dispSet = new Set();
+    pisosEfectivos.forEach(p => {
+      const s = actsPorPiso[p];
+      if (s) s.forEach(a => dispSet.add(a));
+    });
+
+    const actsDisp = ordenAct.filter(a => dispSet.has(a));
+    dispSet.forEach(a => { if (!actsDisp.includes(a)) actsDisp.push(a); });
+
+    return { pisosConInfo, pisosSelValidos, actsDisp };
+  }
+
+  function renderInformeView() {
+    const st = Store.state;
+    const proy = Store.getProyecto(st.selectedProyectoId);
+    if (!proy) return '';
+
+    const torres = Store.getTorres(proy.id);
+    const rep = ui.report;
+    const torreActiva = (rep.torre && torres.includes(rep.torre))
+      ? rep.torre
+      : (st.selectedTorre && torres.includes(st.selectedTorre) ? st.selectedTorre : (torres[0] || ''));
+    if (rep.torre !== torreActiva) rep.torre = torreActiva;
+
+    const { pisosConInfo, pisosSelValidos, actsDisp } = computeReportOptions(proy, torreActiva);
+    rep.pisosSel = pisosSelValidos;
+    rep.actsSel = rep.actsSel.filter(a => actsDisp.includes(a));
+
+    const sinDatosTorre = !torreActiva || pisosConInfo.length === 0;
+    const faltaAct = rep.porActividad && rep.actsSel.length === 0;
+    const canGenerate = !rep.generating && !sinDatosTorre && !faltaAct;
+    const canNativeShare = Boolean(navigator.share);
+
+    return `
+      <div class="card" style="max-width:680px;margin:0 auto 14px">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+          <div class="rep-head-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg>
+          </div>
+          <div>
+            <h2 style="margin:0;font-size:18px;color:var(--primary-dark)">Generar Informe PDF</h2>
+            <div style="font-size:12.5px;color:var(--muted)">Avance por torre, matriz de estado, historial de pendientes y registro fotográfico</div>
+          </div>
+        </div>
+
+        <!-- 1. Proyecto y 2. Torre -->
+        <div class="form-grid" style="margin-bottom:12px">
+          <div class="rep-step-card">
+            <div class="rep-step-title"><span class="rep-step-num">1</span> Proyecto</div>
+            <select id="rep-proyecto" ${rep.generating ? 'disabled' : ''}>
+              ${st.proyectos.map(p => `<option value="${esc(p.id)}" ${p.id === proy.id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="rep-step-card">
+            <div class="rep-step-title"><span class="rep-step-num">2</span> Torre</div>
+            <select id="rep-torre" ${!torres.length || rep.generating ? 'disabled' : ''}>
+              ${torres.length
+                ? torres.map(t => `<option value="${esc(t)}" ${t === torreActiva ? 'selected' : ''}>${esc(t)}</option>`).join('')
+                : `<option value="">Sin torres registradas</option>`}
+            </select>
+          </div>
+        </div>
+
+        <!-- 3. Pisos -->
+        <div class="rep-step-card" style="margin-bottom:12px">
+          <div class="rep-step-title"><span class="rep-step-num">3</span> Pisos a detallar</div>
+          <div class="rep-step-note">Opcional. Si no marcas ninguno se incluyen todos los pisos que ya tienen información (${pisosConInfo.length}).</div>
+
+          <div class="rep-chips-box">
+            ${!torreActiva ? `<span class="rep-empty-msg">Escoge una torre</span>` : (
+              !pisosConInfo.length
+                ? `<span class="rep-empty-msg">Esta torre aún no tiene información diligenciada</span>`
+                : pisosConInfo.map(p => {
+                    const checked = rep.pisosSel.includes(p);
+                    return `
+                      <label class="rep-chip ${checked ? 'is-checked' : ''}">
+                        <input type="checkbox" class="rep-piso-chk" value="${esc(p)}" ${checked ? 'checked' : ''} ${rep.generating ? 'disabled' : ''}>
+                        <span>Piso ${esc(p)}</span>
+                      </label>
+                    `;
+                  }).join('')
+            )}
+          </div>
+
+          ${pisosConInfo.length > 0 ? `
+            <div class="rep-quick-links">
+              <button type="button" class="rep-link-btn" data-action="rep-select-all-pisos" ${rep.generating ? 'disabled' : ''}>Marcar todos</button>
+              <span>·</span>
+              <button type="button" class="rep-link-btn" data-action="rep-clear-pisos" ${rep.generating ? 'disabled' : ''}>Quitar marcas</button>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- 4. ¿Informe por actividades? -->
+        <div class="rep-step-card" style="margin-bottom:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div class="rep-step-title" style="margin-bottom:0"><span class="rep-step-num">4</span> ¿Informe por actividades?</div>
+            <label class="rep-switch" title="Filtrar informe por actividades">
+              <input type="checkbox" id="rep-por-act" ${rep.porActividad ? 'checked' : ''} ${rep.generating ? 'disabled' : ''}>
+              <span class="rep-switch-track"></span>
+            </label>
+          </div>
+          <div class="rep-step-note">
+            ${rep.porActividad
+              ? 'Marca una o varias actividades a incluir en el informe.'
+              : 'Actívalo si deseas generar el informe únicamente para ciertas actividades.'}
+          </div>
+
+          ${rep.porActividad ? `
+            <div class="rep-acts-box">
+              ${!actsDisp.length
+                ? `<span class="rep-empty-msg">No hay actividades diligenciadas en los pisos seleccionados</span>`
+                : actsDisp.map(a => {
+                    const chk = rep.actsSel.includes(a);
+                    return `
+                      <label class="rep-act-row ${chk ? 'is-checked' : ''}">
+                        <input type="checkbox" class="rep-act-chk" value="${esc(a)}" ${chk ? 'checked' : ''} ${rep.generating ? 'disabled' : ''}>
+                        <span>${esc(a)}</span>
+                      </label>
+                    `;
+                  }).join('')
+              }
+            </div>
+            ${actsDisp.length > 0 ? `
+              <div class="rep-quick-links">
+                <button type="button" class="rep-link-btn" data-action="rep-select-all-acts" ${rep.generating ? 'disabled' : ''}>Marcar todas</button>
+                <span>·</span>
+                <button type="button" class="rep-link-btn" data-action="rep-clear-acts" ${rep.generating ? 'disabled' : ''}>Quitar marcas</button>
+              </div>
+            ` : ''}
+          ` : ''}
+        </div>
+
+        <!-- Botón Principal -->
+        <button type="button" class="btn btn-primary" style="width:100%;padding:12px 16px;font-size:14.5px"
+          data-action="generate-pdf-report" ${!canGenerate ? 'disabled' : ''}>
+          ${rep.generating
+            ? `<span class="rep-spinner"></span> Generando informe PDF... (puede tardar si hay muchas fotos)`
+            : '📄 Generar informe PDF'}
+        </button>
+
+        ${rep.error ? `
+          <div class="rep-result-box is-err">
+            <strong>No se pudo generar el informe:</strong> ${esc(rep.error)}
+          </div>
+        ` : ''}
+
+        ${rep.result ? `
+          <div class="rep-result-box is-ok">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+              <strong>✓ Informe PDF listo (${esc(rep.result.generatedAt)})</strong>
+              <span style="font-size:11.5px;color:var(--muted)">${esc(rep.result.resumen)}</span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              ${rep.result.blobUrl ? `
+                <a class="btn btn-primary btn-sm" style="text-decoration:none" href="${esc(rep.result.blobUrl)}" download="${esc(rep.result.fileName || 'Informe_Obra.pdf')}">
+                  📥 Descargar PDF
+                </a>
+                <a class="btn btn-sm" style="text-decoration:none" href="${esc(rep.result.blobUrl)}" target="_blank" rel="noopener">
+                  👁️ Abrir PDF
+                </a>
+              ` : `
+                <a class="btn btn-primary btn-sm" style="text-decoration:none" href="${esc(rep.result.downloadUrl || rep.result.url)}" target="_blank" rel="noopener">
+                  📥 Descargar / Abrir PDF
+                </a>
+              `}
+              <button type="button" class="btn btn-sm" data-action="share-pdf-report">
+                ${canNativeShare ? '📤 Compartir (WhatsApp / Correo)' : '📲 Enviar por WhatsApp'}
+              </button>
+              ${rep.result.url ? `
+                <a class="btn btn-sm" style="text-decoration:none" href="${esc(rep.result.url)}" target="_blank" rel="noopener">
+                  ☁️ Ver copia en Drive
+                </a>
+              ` : ''}
+            </div>
+            ${rep.result.avisos && rep.result.avisos.length ? `
+              <ul style="margin:8px 0 0 18px;padding:0;font-size:12px;color:var(--pend-text)">
+                ${rep.result.avisos.map(av => `<li>${esc(av)}</li>`).join('')}
+              </ul>
+            ` : ''}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function base64ToPdfBlob(b64) {
+    const bin = atob(b64);
+    const len = bin.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: 'application/pdf' });
+  }
+
+  async function triggerGeneratePdf() {
+    const st = Store.state;
+    const proy = Store.getProyecto(st.selectedProyectoId);
+    const rep = ui.report;
+    if (!proy || !rep.torre || rep.generating) return;
+
+    rep.generating = true;
+    rep.error = '';
+    renderMain();
+
+    try {
+      // Si el usuario tiene calificaciones o fotos recién tomadas en cola, sincronizarlas primero
+      if (st.editMode && st.pendingQueue.length > 0) {
+        await Store.flushQueue();
+      }
+
+      const pisosEnviar = rep.pisosSel.slice();
+      const actsEnviar = rep.porActividad ? rep.actsSel.slice() : [];
+
+      const res = await Api.generatePdfReport({
+        proyecto: proy.nombre,
+        torre: rep.torre,
+        pisos: pisosEnviar,
+        actividades: actsEnviar
+      });
+
+      const data = (res && res.data) ? res.data : res;
+      if (rep.result && rep.result.blobUrl) {
+        try { URL.revokeObjectURL(rep.result.blobUrl); } catch (e) {}
+      }
+
+      let blobUrl = '';
+      let pdfFile = null;
+      const fileName = (data && data.fileName) || `Informe_${proy.nombre}_${rep.torre}.pdf`;
+      if (data && data.base64Pdf) {
+        try {
+          const blob = base64ToPdfBlob(data.base64Pdf);
+          blobUrl = URL.createObjectURL(blob);
+          if (typeof File === 'function') {
+            pdfFile = new File([blob], fileName, { type: 'application/pdf' });
+          }
+        } catch (e) {}
+      }
+
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const horaTxt = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      const pisosTxt = pisosEnviar.length ? `Pisos: ${pisosEnviar.join(', ')}` : 'Todos los pisos con datos';
+      const actsTxt = actsEnviar.length ? `${actsEnviar.length} act.` : 'Todas las act.';
+
+      rep.result = {
+        url: (data && data.url) || '',
+        downloadUrl: (data && data.downloadUrl) || '',
+        fileName,
+        blobUrl,
+        pdfFile,
+        avisos: (data && data.avisos) || [],
+        generatedAt: horaTxt,
+        resumen: `${proy.nombre} · ${rep.torre} · ${pisosTxt} · ${actsTxt}`
+      };
+      showToast('Informe PDF generado con éxito.');
+    } catch (err) {
+      rep.error = err.message || 'Ocurrió un error al generar el PDF.';
+    } finally {
+      rep.generating = false;
+      renderMain();
+    }
+  }
+
+  async function shareGeneratedPdf() {
+    const r = ui.report && ui.report.result;
+    if (!r) return;
+    const title = r.fileName || 'Informe de Avance de Obra';
+    const text = `Informe de avance de obra (${r.resumen})`;
+
+    // 1. Intentar compartir el archivo PDF nativamente (Android / iOS hacia WhatsApp, Correo, Telegram...)
+    if (navigator.share && r.pdfFile && (!navigator.canShare || navigator.canShare({ files: [r.pdfFile] }))) {
+      try {
+        await navigator.share({
+          title,
+          text,
+          files: [r.pdfFile]
+        });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+
+    // 2. Respaldo: compartir enlace directo de Google Drive nativamente o abrir WhatsApp con el enlace
+    if (navigator.share && r.url) {
+      try {
+        await navigator.share({ title, text, url: r.url });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+
+    if (r.url) {
+      const waMsg = encodeURIComponent(`${text}: ${r.url}`);
+      window.open(`https://wa.me/?text=${waMsg}`, '_blank', 'noopener');
+    }
+  }
+
+  /* ==========================================================================
+   * VISTA CONFIGURACIÓN (Accesible desde el ícono ⚙️ de la barra superior)
    * ========================================================================== */
   function renderConfigView() {
     const st = Store.state;
+    const configTopHeader = `
+      <div class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <strong style="font-size:15.5px;color:var(--primary-dark)">⚙️ Configuración del Sistema</strong>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="toggle-config-view">← Volver</button>
+      </div>
+    `;
+
     if (!st.editMode) {
       return `
+        ${configTopHeader}
         <div class="card empty-state">
           <h3 style="margin-top:0;color:var(--primary-dark)">Configuración protegida por contraseña</h3>
-          <p>En modo lectura puedes consultar recorridos, pendientes y estadísticas de todos los proyectos.<br>Para crear proyectos, agregar torres o asignar contratistas, ingresa la contraseña de edición.</p>
+          <p>En modo lectura puedes consultar recorridos, pendientes, estadísticas y generar informes PDF de todos los proyectos.<br>Para crear proyectos, agregar torres o asignar contratistas, ingresa la contraseña de edición.</p>
           <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
             <button class="btn btn-primary" data-action="open-login-modal">Ingresar contraseña de edición</button>
           </div>
@@ -2034,6 +2490,7 @@
     else if (ui.configSubTab === 'seguridad') bodyHtml = renderConfigSeguridad();
 
     return `
+      ${configTopHeader}
       <div class="chip-strip" style="margin-bottom:12px">
         ${subTabs.map(t => `
           <button class="btn ${ui.configSubTab === t.id ? 'btn-primary' : ''}" data-action="switch-config-sub" data-sub="${t.id}">
@@ -2716,7 +3173,7 @@
     return list[0] || '';
   }
 
-  function openActivityDrawer(act, targetState) {
+  function openActivityDrawer(act, targetState, opts) {
     const st = Store.state;
     const proy = Store.getProyecto(st.selectedProyectoId);
     const aptoObj = st.unidades.find(u => u.id === st.selectedAptoId);
@@ -2742,17 +3199,23 @@
       customContr = defContr;
     }
 
+    const tState = targetState || 'Pendiente';
+    const sameExistingState = Boolean(vig && vig.estado === tState);
+
     ui.openDrawerAct = act;
-    ui.drawerTargetState = targetState || 'Pendiente';
+    ui.drawerTargetState = tState;
     ui.drawerDraft = {
-      comentario: (vig && vig.estado === 'Pendiente' && targetState === 'Pendiente') ? (vig.comentario || '') : '',
+      comentario: sameExistingState ? (vig.comentario || '') : '',
       contratista: selContr,
       contratistaCustom: customContr,
       fechaCompromiso: (vig && vig.fechaCompromiso) || defaultCommitmentDate(7),
-      fotos: [],
-      uploadingPhoto: false
+      fotos: (sameExistingState && Array.isArray(vig.fotos)) ? vig.fotos.map(f => Object.assign({}, f)) : [],
+      uploadingPhoto: false,
+      uploadProgressText: ''
     };
-    renderMain();
+    if (!opts || !opts.skipRender) {
+      renderMain();
+    }
   }
 
   function syncNewProjDraftFromInputs() {
@@ -2905,6 +3368,51 @@
           toggleTheme();
           break;
 
+        case 'toggle-config-view': {
+          if (Store.state.activeTab === 'config') {
+            const backTab = TAB_ORDER.includes(ui.prevMainTab) ? ui.prevMainTab : 'recorrido';
+            switchTabWithAnim(backTab, -1);
+          } else {
+            ui.prevMainTab = Store.state.activeTab;
+            switchTabWithAnim('config', 1);
+          }
+          break;
+        }
+
+        case 'rep-select-all-pisos': {
+          const proy = Store.getProyecto(Store.state.selectedProyectoId);
+          const { pisosConInfo } = computeReportOptions(proy, ui.report.torre);
+          ui.report.pisosSel = pisosConInfo.slice();
+          renderMain();
+          break;
+        }
+
+        case 'rep-clear-pisos':
+          ui.report.pisosSel = [];
+          renderMain();
+          break;
+
+        case 'rep-select-all-acts': {
+          const proy = Store.getProyecto(Store.state.selectedProyectoId);
+          const { actsDisp } = computeReportOptions(proy, ui.report.torre);
+          ui.report.actsSel = actsDisp.slice();
+          renderMain();
+          break;
+        }
+
+        case 'rep-clear-acts':
+          ui.report.actsSel = [];
+          renderMain();
+          break;
+
+        case 'generate-pdf-report':
+          await triggerGeneratePdf();
+          break;
+
+        case 'share-pdf-report':
+          await shareGeneratedPdf();
+          break;
+
         case 'install-pwa': {
           if (deferredInstallPrompt) {
             deferredInstallPrompt.prompt();
@@ -2932,7 +3440,8 @@
         case 'switch-tab': {
           const curIdx = TAB_ORDER.indexOf(Store.state.activeTab);
           const nextIdx = TAB_ORDER.indexOf(btn.dataset.tab);
-          switchTabWithAnim(btn.dataset.tab, nextIdx - curIdx);
+          const dir = curIdx < 0 ? -1 : (nextIdx - curIdx);
+          switchTabWithAnim(btn.dataset.tab, dir);
           break;
         }
 
@@ -3163,21 +3672,30 @@
           const { vigentes } = Store.buildProjectIndex(proy.id);
           const vig = vigentes[st.selectedAptoId + '|' + act];
 
-          // 1. Si ya estaba guardada como Pendiente, tocar de nuevo la deselecciona
+          // 1. Si ya estaba en Pendiente, tocar de nuevo la deselecciona volviendo a "Sin revisar"
           if (vig && vig.estado === 'Pendiente') {
             ui.openDrawerAct = '';
             Store.clearActivityReviews(st.selectedAptoId, [act]);
             showToast(`${act}: Deseleccionado (Sin revisar)`);
             break;
           }
-          // 2. Si el formulario de Pendiente estaba abierto sin guardar aún, cerrarlo
-          if (ui.openDrawerAct === act && ui.drawerTargetState === 'Pendiente') {
-            ui.openDrawerAct = '';
-            renderMain();
-            break;
-          }
-          // 3. En cualquier otro caso, desplegar el detalle de Pendiente
-          openActivityDrawer(act, 'Pendiente');
+
+          // 2. Estaba sin revisar o en otro estado (ej. clic accidental en Realizado o N/A):
+          //    Reemplaza de inmediato el estado a Pendiente y abre el cajón para detallar nota/foto opcional.
+          const contr = resolveDefaultContractorFor(proy, st.selectedTorre, act, vig);
+          const comp = defaultCommitmentDate(7);
+          openActivityDrawer(act, 'Pendiente', { skipRender: true });
+          ui.drawerDraft.fechaCompromiso = comp;
+          Store.enqueueReviews([{
+            aptoId: st.selectedAptoId,
+            actividad: act,
+            estado: 'Pendiente',
+            contratista: contr,
+            comentario: '',
+            fechaCompromiso: comp,
+            fotos: []
+          }]);
+          showToast(`${act}: Pendiente (agrega detalle o foto si deseas)`);
           break;
         }
 
@@ -3372,8 +3890,9 @@
           break;
 
         case 'go-add-tower':
+          ui.prevMainTab = Store.state.activeTab !== 'config' ? Store.state.activeTab : ui.prevMainTab;
           ui.configSubTab = 'torres';
-          Store.setSelection({ activeTab: 'config' });
+          switchTabWithAnim('config', 1);
           break;
 
         case 'switch-config-sub':
@@ -3630,9 +4149,15 @@
     if (!t) return;
 
     if (t.id === 'sel-proyecto' || t.id === 'pend-proyecto' || t.id === 'stats-proyecto' ||
-        t.id === 'at-proyecto' || t.id === 'asig-proyecto' || t.id === 'uni-proyecto') {
+        t.id === 'rep-proyecto' || t.id === 'at-proyecto' || t.id === 'asig-proyecto' || t.id === 'uni-proyecto') {
       ui.openDrawerAct = '';
       ui.addTowerDraft.nombre = '';
+      if (t.id === 'rep-proyecto') {
+        ui.report.torre = '';
+        ui.report.pisosSel = [];
+        ui.report.actsSel = [];
+        ui.report.error = '';
+      }
       Store.setSelection({ proyectoId: t.value });
       return;
     }
@@ -3732,6 +4257,36 @@
     }
     if (t.id === 'stats-actividad') {
       ui.statsActividad = t.value;
+      renderMain();
+      return;
+    }
+    if (t.id === 'stats-mostrar-vacios') {
+      ui.statsMostrarVacios = t.checked;
+      renderMain();
+      return;
+    }
+
+    // Controles en Pestaña 4: Informe PDF
+    if (t.id === 'rep-torre') {
+      ui.report.torre = t.value;
+      ui.report.pisosSel = [];
+      ui.report.actsSel = [];
+      ui.report.error = '';
+      renderMain();
+      return;
+    }
+    if (t.classList.contains('rep-piso-chk')) {
+      ui.report.pisosSel = [...document.querySelectorAll('.rep-piso-chk:checked')].map(c => c.value);
+      renderMain();
+      return;
+    }
+    if (t.id === 'rep-por-act') {
+      ui.report.porActividad = t.checked;
+      renderMain();
+      return;
+    }
+    if (t.classList.contains('rep-act-chk')) {
+      ui.report.actsSel = [...document.querySelectorAll('.rep-act-chk:checked')].map(c => c.value);
       renderMain();
       return;
     }

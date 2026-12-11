@@ -9,6 +9,7 @@
   const listeners = new Set();
   let syncTimer = null;
   let isSyncing = false;
+  let inFlightQueueIds = new Set();
 
   const state = {
     loading: true,
@@ -294,6 +295,13 @@
     rawItems.forEach((it, idx) => {
       const u = uMap[it.aptoId];
       if (!u) return;
+
+      // Reemplazar en la cola local cualquier calificación previa AÚN NO ENVIADA de este mismo apto+actividad
+      // (evita duplicados por clics accidentales corregidos o al completar detalle de un Pendiente recién marcado)
+      state.pendingQueue = state.pendingQueue.filter(
+        q => !(q.aptoId === u.id && q.actividad === it.actividad && !inFlightQueueIds.has(q.id))
+      );
+
       const id = 'REV_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
       state.pendingQueue.push({
         id,
@@ -384,6 +392,7 @@
 
     // Tomar instantánea del lote actual
     const batch = state.pendingQueue.slice(0, 40);
+    inFlightQueueIds = new Set(batch.map(x => x.id));
     try {
       // 1. Subir en paralelo cualquier foto en espera (reutilizando pre-subidas ya iniciadas)
       const uploadTasks = [];
@@ -426,6 +435,7 @@
 
       state.syncStatus = 'idle';
       state.syncError = '';
+      inFlightQueueIds.clear();
       isSyncing = false;
       notify();
 
@@ -433,6 +443,7 @@
         scheduleSync(250);
       }
     } catch (err) {
+      inFlightQueueIds.clear();
       isSyncing = false;
       state.syncStatus = 'error';
       state.syncError = err.message || 'Error de red al sincronizar. Quedó guardado en este dispositivo.';

@@ -550,6 +550,10 @@
       return { ok: true, token: 'LOCAL_TOKEN|' + inspector };
     }
 
+    if (action === 'generatePdfReport') {
+      throw new Error('La generación de PDF requiere conexión con Google Apps Script (Modo Online).');
+    }
+
     throw new Error('Acción local no reconocida: ' + action);
   }
 
@@ -579,6 +583,8 @@
     getOfflinePhotoRecord,
     deleteOfflinePhotoRecord,
     getPhoto: fileId => requestGas('getPhoto', { fileId }),
+    generatePdfReport: payload =>
+      requestGas('generatePdfReport', { payload: Object.assign({ includeBase64: true }, payload) }),
     changePassword: (masterPassword, newPassword, inspector) =>
       requestGas('changePassword', { masterPassword, newPassword, inspector })
   };
