@@ -1527,7 +1527,7 @@
         <div class="field-group">
           <label>Alcance (Torre)</label>
           <select id="stats-torre">
-            <option value="__ALL__" ${!filtroTorre ? 'selected' : ''}>Todo el proyecto (${torres.length} torres)</option>
+            <option value="__ALL__" ${!filtroTorre ? 'selected' : ''}>Todo</option>
             ${torres.map(t => `<option value="${esc(t)}" ${filtroTorre === t ? 'selected' : ''}>Solo ${esc(t)}</option>`).join('')}
           </select>
         </div>

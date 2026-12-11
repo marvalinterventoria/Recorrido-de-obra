@@ -392,9 +392,16 @@ button, input, select, textarea {
   padding: 11px 13px;
   margin-bottom: 12px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 10px;
   align-items: end;
+}
+
+.filter-bar > *,
+.form-grid > *,
+.kpi-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-header {
@@ -417,6 +424,8 @@ button, input, select, textarea {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .field-group label {
@@ -425,6 +434,9 @@ button, input, select, textarea {
   text-transform: uppercase;
   letter-spacing: 0.4px;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 input[type="text"],
@@ -434,6 +446,8 @@ input[type="date"],
 select,
 textarea {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 8.5px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -469,11 +483,14 @@ input:focus, select:focus, textarea:focus {
 .g-select-wrap {
   position: relative;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .g-select-wrap.is-inline {
   display: inline-block;
   width: auto;
+  max-width: 100%;
   vertical-align: middle;
 }
 
@@ -483,6 +500,8 @@ input:focus, select:focus, textarea:focus {
 
 .g-select-btn {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 38px;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
@@ -494,6 +513,7 @@ input:focus, select:focus, textarea:focus {
   justify-content: space-between;
   gap: 8px;
   text-align: left;
+  overflow: hidden;
   cursor: pointer;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
@@ -521,10 +541,11 @@ input:focus, select:focus, textarea:focus {
 }
 
 .g-select-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
+  flex: 1 1 0%;
 }
 
 .g-select-chevron {
@@ -580,6 +601,11 @@ input:focus, select:focus, textarea:focus {
   justify-content: space-between;
   gap: 8px;
   transition: background 0.12s ease, color 0.12s ease;
+}
+
+.g-portal-item > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .g-portal-item:hover {
@@ -684,7 +710,9 @@ input:focus, select:focus, textarea:focus {
 }
 
 .floor-picker-trigger {
-  flex: 1;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
   min-height: 42px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -1001,7 +1029,7 @@ input:focus, select:focus, textarea:focus {
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 10px;
   margin-bottom: 10px;
 }
@@ -1619,9 +1647,13 @@ table.matrix-table td.mx-cell:hover {
   }
 
   .filter-bar {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
     padding: 9px 10px;
+  }
+
+  .filter-bar > .field-group:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 
   .act-top {
@@ -1631,11 +1663,12 @@ table.matrix-table td.mx-cell:hover {
 
   .act-info {
     flex: 1 1 auto;
+    min-width: 0;
   }
 
   .state-btns {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
     width: 100%;
   }
@@ -1653,7 +1686,7 @@ table.matrix-table td.mx-cell:hover {
   }
 
   .kpi-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .pend-desktop-table {
