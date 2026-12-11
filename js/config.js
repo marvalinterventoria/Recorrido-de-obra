@@ -21,8 +21,8 @@ window.APP_CONFIG = {
   ESTADOS: ['Realizado', 'Pendiente', 'N/A'],
 
   // Parámetros de compresión automática de fotos antes de subir a Drive
-  MAX_PHOTO_DIMENSION: 1280,
-  PHOTO_JPEG_QUALITY: 0.78,
+  MAX_PHOTO_DIMENSION: 1150,
+  PHOTO_JPEG_QUALITY: 0.74,
   MAX_PHOTOS_PER_REVIEW: 20,
 
   // Tiempo de agrupación (ms) para enviar varias calificaciones rápidas en un solo lote

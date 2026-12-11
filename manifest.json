@@ -1,9 +1,26 @@
 {
+  "id": "./index.html",
   "name": "Control de Recorridos de Obra",
   "short_name": "Recorrido Obra",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#e7eef3",
+  "orientation": "portrait-primary",
+  "background_color": "#0b2230",
   "theme_color": "#0e4d64",
-  "description": "Control ágil de avance, pendientes y estadísticas de obra conectado a Google Sheets"
+  "description": "Control ágil de avance, pendientes y estadísticas de obra conectado a Google Sheets",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }

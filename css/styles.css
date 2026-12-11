@@ -1232,44 +1232,146 @@ input:focus, select:focus, textarea:focus {
   color: var(--muted);
 }
 
-.weekly-bars-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
-  gap: 8px;
-  align-items: end;
-  margin-top: 10px;
+/* Gráfico de Líneas Temporal (Ritmo Semana tras Semana) */
+.chart-mode-switch {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--glass-sub);
+  border: 1px solid var(--border);
+  gap: 3px;
 }
 
-.week-col {
+.chart-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.chart-mode-btn.active {
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(14, 77, 100, 0.25);
+}
+
+.line-chart-wrap {
+  width: 100%;
   background: var(--glass-sub);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 10px 8px 8px;
-  text-align: center;
+  padding: 10px 8px 4px;
+  overflow-x: auto;
 }
 
-.week-bar-track {
-  height: 76px;
+.line-chart-svg {
+  width: 100%;
+  min-width: 320px;
+  height: auto;
+  max-height: 250px;
+  display: block;
+}
+
+.lc-grid-line {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.lc-grid-line.is-axis {
+  stroke-dasharray: none;
+  stroke-width: 1.3;
+}
+
+.lc-current-guide {
+  stroke: var(--primary);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 3;
+  opacity: 0.45;
+}
+
+.lc-axis-txt {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--muted);
+}
+
+.lc-val-txt {
+  font-size: 11px;
+  font-weight: 800;
+  fill: var(--text);
+}
+
+.lc-val-txt.is-ok {
+  fill: var(--ok-text);
+}
+
+.lc-val-txt.is-pend {
+  fill: var(--pend-text);
+}
+
+.lc-x-txt {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--text);
+}
+
+.lc-x-txt.is-current {
+  font-weight: 800;
+  fill: var(--primary);
+}
+
+.lc-x-sub {
+  font-size: 9.5px;
+  font-weight: 600;
+  fill: var(--muted);
+}
+
+.line-chart-legend {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 5px;
-  margin-bottom: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 9px;
+  font-size: 12px;
+  color: var(--text);
 }
 
-.week-bar {
-  width: 18px;
-  border-radius: 6px 6px 2px 2px;
-  min-height: 4px;
-  transition: height 0.25s ease;
+.lc-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
 }
 
-.week-bar.realizado {
-  background: var(--ok-border);
+.lc-leg-item i {
+  display: inline-block;
+  width: 16px;
+  height: 3.5px;
+  border-radius: 99px;
 }
 
-.week-bar.pendiente {
-  background: var(--pend-border);
+.lc-leg-item i.is-dashed {
+  background: transparent;
+  height: 0;
+  border-top: 2.5px dashed var(--pend-border);
+}
+
+.thumb-offline-tag.is-syncing {
+  background: rgba(14, 77, 100, 0.88);
+  color: #e0f2fe;
+}
+
+.pwa-install-btn {
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 700;
 }
 
 .prog-wrap {

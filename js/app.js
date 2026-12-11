@@ -10,6 +10,7 @@
   let photoGroups = {};
   let photoGroupSeq = 0;
   const photoDataCache = {};
+  let deferredInstallPrompt = null;
 
   // Estado efímero de la interfaz (no requiere ir al servidor)
   const ui = {
@@ -40,6 +41,8 @@
 
     // Filtros en pestaña Estadísticas
     statsTorre: '__ALL__',
+    statsActividad: '__ALL__',
+    statsChartMode: 'ritmo', // 'ritmo' | 'acumulado'
 
     // Filtros en pestaña Pendientes
     pendTorre: '__ALL__',
@@ -234,6 +237,15 @@
       ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>'
       : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 
+    const isStandalone = Boolean(
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true
+    );
+    const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent || '');
+    const installBtn = (!isStandalone && (deferredInstallPrompt || isIos))
+      ? `<button class="btn btn-sm pwa-install-btn" data-action="install-pwa" title="Instalar app con ícono en tu celular">📲 Instalar</button>`
+      : '';
+
     el.innerHTML = `
       <div class="brand">
         <span class="brand-title">Recorrido de Obra</span>
@@ -242,6 +254,7 @@
       <div class="topbar-actions">
         ${connBadge}
         ${syncHtml}
+        ${installBtn}
         <button class="btn btn-sm" data-action="refresh-data" title="Recargar datos">↻</button>
         <button class="theme-btn" data-action="toggle-theme" title="Cambiar tema Claro / Oscuro">${themeIcon}</button>
         ${authBtn}
@@ -952,6 +965,9 @@
   function resolvePhotoPreviewSrc(f, preferFull) {
     if (!f) return '';
     if (f._localDataUrl) return f._localDataUrl;
+    if (f.id && window.__RO_LOCAL_PHOTO_CACHE__ && window.__RO_LOCAL_PHOTO_CACHE__[f.id]) {
+      return window.__RO_LOCAL_PHOTO_CACHE__[f.id];
+    }
     if (f.id && photoDataCache[f.id]) return photoDataCache[f.id];
     if (f.id && !String(f.id).startsWith('LOC_IMG_') && !String(f.id).startsWith('OFFLINE_IMG_')) {
       return preferFull
@@ -967,14 +983,20 @@
     if (!fotos || !fotos.length) return '';
     const gid = 'pg_' + (++photoGroupSeq);
     photoGroups[gid] = fotos;
+    const trulyOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     return `
       <div class="thumbs-row">
         ${fotos.map((f, idx) => {
-          const isOffline = Boolean(f && (f.offline || String(f.id || '').startsWith('OFFLINE_IMG_')));
-          const canAnnotate = allowDelete && Boolean(f && (f._localDataUrl || isOffline || String(f.url || '').startsWith('data:')));
+          const isStaged = Boolean(f && (f.offline || String(f.id || '').startsWith('OFFLINE_IMG_')));
+          const canAnnotate = allowDelete && Boolean(f && (f._localDataUrl || isStaged || String(f.url || '').startsWith('data:')));
+          const tagHtml = isStaged
+            ? (trulyOffline
+                ? `<span class="thumb-offline-tag" title="Guardada en celular, se subirá al tener señal">OFFLINE</span>`
+                : `<span class="thumb-offline-tag is-syncing" title="Subiendo a Google Drive en segundo plano">SUBIENDO</span>`)
+            : '';
           return `
             <div class="thumb-box" data-action="open-lightbox" data-gid="${gid}" data-idx="${idx}" title="Toca para ampliar">
-              ${isOffline ? `<span class="thumb-offline-tag" title="Guardada en celular, se subirá al tener señal">OFFLINE</span>` : ''}
+              ${tagHtml}
               <img src="${esc(resolvePhotoPreviewSrc(f, false))}"
                 data-file-id="${esc(f.id || '')}"
                 alt="${esc(f.nombre || 'Foto')}">
@@ -1482,8 +1504,10 @@
     if (!proy) return '';
 
     const torres = Store.getTorres(proy.id);
+    const todasActs = proy.actividades || [];
     const filtroTorre = (ui.statsTorre !== '__ALL__' && torres.includes(ui.statsTorre)) ? ui.statsTorre : '';
-    const an = Store.obtenerAnaliticaProyecto(proy.id, filtroTorre);
+    const filtroAct = (ui.statsActividad !== '__ALL__' && todasActs.includes(ui.statsActividad)) ? ui.statsActividad : '';
+    const an = Store.obtenerAnaliticaProyecto(proy.id, filtroTorre, filtroAct);
     if (!an) return '';
 
     const g = an.resumenGlobal;
@@ -1501,10 +1525,17 @@
           </select>
         </div>
         <div class="field-group">
-          <label>Alcance del análisis</label>
+          <label>Alcance (Torre)</label>
           <select id="stats-torre">
             <option value="__ALL__" ${!filtroTorre ? 'selected' : ''}>Todo el proyecto (${torres.length} torres)</option>
             ${torres.map(t => `<option value="${esc(t)}" ${filtroTorre === t ? 'selected' : ''}>Solo ${esc(t)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field-group">
+          <label>Tipo de actividad</label>
+          <select id="stats-actividad">
+            <option value="__ALL__" ${!filtroAct ? 'selected' : ''}>Todas las actividades (${todasActs.length})</option>
+            ${todasActs.map(a => `<option value="${esc(a)}" ${filtroAct === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}
           </select>
         </div>
       </div>
@@ -1694,68 +1725,206 @@
       </div>
 
       <!-- Matriz Visual Piso x Apartamento x Actividad -->
-      ${torreMatriz ? renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, an.vigentes) : ''}
+      ${torreMatriz ? renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, an.vigentes, an.actividades) : ''}
     `;
   }
 
   function renderRitmoSemanalCard(ritmo) {
+    const filtroActTxt = ui.statsActividad && ui.statsActividad !== '__ALL__'
+      ? ` · ${esc(ui.statsActividad)}`
+      : '';
+
     if (!ritmo || !ritmo.semanas || !ritmo.semanas.length) {
       return `
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Ritmo de Avance Semana a Semana</h3></div>
-          <div class="empty-state" style="padding:14px">Aún no hay historial semanal registrado para graficar el ritmo de producción.</div>
+          <div class="card-header"><h3 class="card-title">Evolución Temporal Semana a Semana${filtroActTxt}</h3></div>
+          <div class="empty-state" style="padding:14px">Aún no hay historial semanal registrado para graficar la curva de producción.</div>
         </div>
       `;
     }
 
-    const maxBar = Math.max(1, ...ritmo.semanas.map(s => Math.max(s.realizados, s.pendientes)));
+    const semanas = ritmo.semanas;
+    const isAcum = ui.statsChartMode === 'acumulado';
     const diff = ritmo.diferenciaSemanal;
     const diffTxt = diff > 0 ? `+${diff} vs sem. pasada` : (diff < 0 ? `${diff} vs sem. pasada` : 'Igual a sem. pasada');
     const diffColor = diff > 0 ? 'var(--ok-text)' : (diff < 0 ? 'var(--venc-text)' : 'var(--muted)');
+
+    // Geometría SVG responsiva
+    const W = 680;
+    const H = 236;
+    const padL = 44;
+    const padR = 24;
+    const padT = 28;
+    const padB = 46;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const rawMax = isAcum
+      ? 100
+      : Math.max(4, ...semanas.map(s => Math.max(s.realizados, s.pendientes)));
+    // Redondear tope del eje Y a un múltiplo limpio de 4 para 4 líneas de grilla exactas
+    const yMax = isAcum ? 100 : Math.ceil(rawMax / 4) * 4;
+
+    const xAt = idx => {
+      if (semanas.length === 1) return padL + plotW / 2;
+      return padL + (idx / (semanas.length - 1)) * plotW;
+    };
+    const yAt = val => {
+      const clamped = Math.max(0, Math.min(yMax, Number(val) || 0));
+      return padT + plotH - (clamped / yMax) * plotH;
+    };
+
+    const buildSmoothPath = pts => {
+      if (!pts.length) return '';
+      if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        const cx = ((p0.x + p1.x) / 2).toFixed(1);
+        d += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+      }
+      return d;
+    };
+
+    const buildAreaPath = pts => {
+      if (pts.length < 2) return '';
+      const baseLine = (padT + plotH).toFixed(1);
+      return `${buildSmoothPath(pts)} L ${pts[pts.length - 1].x.toFixed(1)} ${baseLine} L ${pts[0].x.toFixed(1)} ${baseLine} Z`;
+    };
+
+    // Líneas horizontales de referencia (0%, 25%, 50%, 75%, 100% del tope)
+    const gridSteps = [0, 0.25, 0.5, 0.75, 1];
+    const gridSvg = gridSteps.map(step => {
+      const val = Math.round(yMax * step);
+      const y = yAt(val).toFixed(1);
+      const lbl = isAcum ? `${val}%` : String(val);
+      return `
+        <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="lc-grid-line ${step === 0 ? 'is-axis' : ''}" />
+        <text x="${padL - 8}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" class="lc-axis-txt">${lbl}</text>
+      `;
+    }).join('');
+
+    let seriesSvg = '';
+    if (isAcum) {
+      const ptsAcum = semanas.map((s, i) => ({ x: xAt(i), y: yAt(s.pctAcumulado), val: s.pctAcumulado, sem: s }));
+      const areaD = buildAreaPath(ptsAcum);
+      const lineD = buildSmoothPath(ptsAcum);
+      seriesSvg = `
+        ${areaD ? `<path d="${areaD}" fill="url(#roGradPrimary)" />` : ''}
+        <path d="${lineD}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" />
+        ${ptsAcum.map(p => `
+          ${p.sem.esActual ? `<line x1="${p.x.toFixed(1)}" y1="${padT}" x2="${p.x.toFixed(1)}" y2="${padT + plotH}" class="lc-current-guide" />` : ''}
+          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.sem.esActual ? '6' : '4.6'}" fill="var(--primary)" stroke="var(--glass-bg-strong)" stroke-width="2.2">
+            <title>${esc(p.sem.label)}: ${p.val}% avance acumulado</title>
+          </circle>
+          <text x="${p.x.toFixed(1)}" y="${(p.y - 10).toFixed(1)}" text-anchor="middle" class="lc-val-txt" style="fill:var(--primary)">${p.val}%</text>
+        `).join('')}
+      `;
+    } else {
+      const ptsReal = semanas.map((s, i) => ({ x: xAt(i), y: yAt(s.realizados), val: s.realizados, sem: s }));
+      const ptsPend = semanas.map((s, i) => ({ x: xAt(i), y: yAt(s.pendientes), val: s.pendientes, sem: s }));
+      const areaRealD = buildAreaPath(ptsReal);
+      const lineRealD = buildSmoothPath(ptsReal);
+      const linePendD = buildSmoothPath(ptsPend);
+
+      seriesSvg = `
+        ${areaRealD ? `<path d="${areaRealD}" fill="url(#roGradOk)" />` : ''}
+        <path d="${linePendD}" fill="none" stroke="var(--pend-border)" stroke-width="2.4" stroke-dasharray="5 4" stroke-linecap="round" />
+        <path d="${lineRealD}" fill="none" stroke="var(--ok-border)" stroke-width="3" stroke-linecap="round" />
+        ${semanas.map((s, i) => {
+          const pr = ptsReal[i];
+          const pp = ptsPend[i];
+          // Evitar solape de números cuando realizadas y pendientes están muy cerca
+          const closeTogether = Math.abs(pr.y - pp.y) < 16;
+          const yLblReal = pr.y <= pp.y ? pr.y - 10 : (closeTogether ? pr.y + 15 : pr.y - 10);
+          const yLblPend = pp.y < pr.y ? pp.y - 10 : (closeTogether ? pp.y + 15 : pp.y - 9);
+          return `
+            ${s.esActual ? `<line x1="${pr.x.toFixed(1)}" y1="${padT}" x2="${pr.x.toFixed(1)}" y2="${padT + plotH}" class="lc-current-guide" />` : ''}
+            <circle cx="${pp.x.toFixed(1)}" cy="${pp.y.toFixed(1)}" r="4.2" fill="var(--pend-border)" stroke="var(--glass-bg-strong)" stroke-width="2">
+              <title>${esc(s.label)}: ${pp.val} pendientes</title>
+            </circle>
+            ${pp.val > 0 ? `<text x="${pp.x.toFixed(1)}" y="${yLblPend.toFixed(1)}" text-anchor="middle" class="lc-val-txt is-pend">${pp.val}</text>` : ''}
+            <circle cx="${pr.x.toFixed(1)}" cy="${pr.y.toFixed(1)}" r="${s.esActual ? '5.8' : '4.6'}" fill="var(--ok-border)" stroke="var(--glass-bg-strong)" stroke-width="2.2">
+              <title>${esc(s.label)}: ${pr.val} realizadas (${s.pctAcumulado}% acum.)</title>
+            </circle>
+            <text x="${pr.x.toFixed(1)}" y="${yLblReal.toFixed(1)}" text-anchor="middle" class="lc-val-txt is-ok">${pr.val}</text>
+          `;
+        }).join('')}
+      `;
+    }
+
+    const xLabelsSvg = semanas.map((s, i) => {
+      const x = xAt(i).toFixed(1);
+      return `
+        <text x="${x}" y="${H - 22}" text-anchor="middle" class="lc-x-txt ${s.esActual ? 'is-current' : ''}">
+          ${esc(s.label)}
+        </text>
+        <text x="${x}" y="${H - 8}" text-anchor="middle" class="lc-x-sub">
+          ${s.esActual ? 'Actual · ' : ''}${s.pctAcumulado}%
+        </text>
+      `;
+    }).join('');
 
     return `
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Ritmo de Avance Semana tras Semana</h3>
-            <div style="font-size:12px;color:var(--muted)">Actividades liberadas (Realizadas) vs. Pendientes detectados en cada semana y avance acumulado.</div>
+            <h3 class="card-title">Ritmo de Avance Semana tras Semana${filtroActTxt}</h3>
+            <div style="font-size:12px;color:var(--muted)">Serie temporal de actividades liberadas por semana y evolución acumulada.</div>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:12px">
-            <span class="badge badge-edit">Esta semana: ${ritmo.estaSemanaRealizados} realizadas</span>
-            <span class="badge badge-sync-ok">Sem. anterior: ${ritmo.semanaAnteriorRealizados}</span>
-            <span class="badge badge-sync-ok" style="color:${diffColor};font-weight:700">${esc(diffTxt)}</span>
-            <span class="badge badge-sync-ok">Promedio: ${ritmo.promedioSemanal} / sem</span>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+            <div class="chart-mode-switch" role="group" aria-label="Modo de gráfico">
+              <button type="button" class="chart-mode-btn ${!isAcum ? 'active' : ''}" data-action="set-stats-chart-mode" data-mode="ritmo">
+                Producción semanal
+              </button>
+              <button type="button" class="chart-mode-btn ${isAcum ? 'active' : ''}" data-action="set-stats-chart-mode" data-mode="acumulado">
+                % Acumulado
+              </button>
+            </div>
           </div>
         </div>
 
-        <div class="weekly-bars-grid">
-          ${ritmo.semanas.map(sem => {
-            const hReal = Math.max(4, Math.round((sem.realizados / maxBar) * 68));
-            const hPend = sem.pendientes > 0 ? Math.max(4, Math.round((sem.pendientes / maxBar) * 68)) : 0;
-            return `
-              <div class="week-col" style="${sem.esActual ? 'border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)' : ''}">
-                <div style="font-size:11px;font-weight:700;color:var(--primary-dark)">${sem.pctAcumulado}% acum.</div>
-                <div class="week-bar-track">
-                  <div class="week-bar realizado" style="height:${hReal}px" title="${sem.realizados} realizadas"></div>
-                  ${hPend > 0 ? `<div class="week-bar pendiente" style="height:${hPend}px" title="${sem.pendientes} pendientes"></div>` : ''}
-                </div>
-                <div style="font-size:12px;font-weight:700">
-                  <span style="color:var(--ok-text)">${sem.realizados}✓</span>
-                  ${sem.pendientes > 0 ? ` <span style="color:var(--pend-text)">${sem.pendientes}!</span>` : ''}
-                </div>
-                <div style="font-size:10.5px;color:var(--muted);margin-top:2px">
-                  ${esc(sem.label)}${sem.esActual ? ' (Actual)' : ''}
-                </div>
-              </div>
-            `;
-          }).join('')}
+        <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:12px;margin-bottom:8px">
+          <span class="badge badge-edit">Esta semana: ${ritmo.estaSemanaRealizados} realizadas</span>
+          <span class="badge badge-sync-ok">Sem. anterior: ${ritmo.semanaAnteriorRealizados}</span>
+          <span class="badge badge-sync-ok" style="color:${diffColor};font-weight:700">${esc(diffTxt)}</span>
+          <span class="badge badge-sync-ok">Promedio: ${ritmo.promedioSemanal} / sem</span>
+        </div>
+
+        <div class="line-chart-wrap">
+          <svg viewBox="0 0 ${W} ${H}" class="line-chart-svg" role="img" aria-label="Gráfico de líneas de avance semanal">
+            <defs>
+              <linearGradient id="roGradOk" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#10b981" stop-opacity="0.28" />
+                <stop offset="100%" stop-color="#10b981" stop-opacity="0.0" />
+              </linearGradient>
+              <linearGradient id="roGradPrimary" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.28" />
+                <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.0" />
+              </linearGradient>
+            </defs>
+            ${gridSvg}
+            ${seriesSvg}
+            ${xLabelsSvg}
+          </svg>
+        </div>
+
+        <div class="line-chart-legend">
+          ${isAcum ? `
+            <span class="lc-leg-item"><i style="background:var(--primary)"></i> % Avance acumulado al cierre de cada semana</span>
+          ` : `
+            <span class="lc-leg-item"><i style="background:var(--ok-border)"></i> Realizadas por semana</span>
+            <span class="lc-leg-item"><i class="is-dashed" style="border-color:var(--pend-border)"></i> Pendientes detectados</span>
+            <span style="font-size:11.5px;color:var(--muted)">· Debajo de cada fecha se muestra el % acumulado</span>
+          `}
         </div>
       </div>
     `;
   }
 
-  function renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, vigentes) {
-    const acts = proy.actividades || [];
+  function renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, vigentes, actsFiltradas) {
+    const acts = (actsFiltradas && actsFiltradas.length) ? actsFiltradas : (proy.actividades || []);
     const cellStyle = estadoKey => {
       if (estadoKey === 'Realizado') return 'background:var(--ok-bg);color:var(--ok-text)';
       if (estadoKey === 'Pendiente') return 'background:var(--pend-bg);color:var(--pend-text)';
@@ -2689,6 +2858,31 @@
     showToast('Proyecto de ejemplo creado. Prueba calificar con 1 clic.');
   }
 
+  function openInstallPwaGuideModal() {
+    document.getElementById('modal-root').innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="modal-card" style="max-width:420px">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+            <img src="icons/icon-192.png" alt="Ícono Recorrido de Obra" style="width:48px;height:48px;border-radius:12px;flex:none">
+            <div>
+              <h3 style="margin:0;color:var(--primary-dark)">Instalar en tu celular</h3>
+              <div style="font-size:12px;color:var(--muted)">Acceso directo en pantalla de inicio</div>
+            </div>
+          </div>
+          <div style="font-size:13px;line-height:1.5;background:var(--glass-sub);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:14px">
+            <b>En iPhone / iPad (Safari):</b><br>
+            1. Toca el botón <b>Compartir</b> (cuadro con flecha hacia arriba ⬆️ en la barra inferior).<br>
+            2. Desliza hacia abajo y selecciona <b>«Agregar a pantalla de inicio»</b>.<br>
+            3. Toca <b>Agregar</b> arriba a la derecha.
+          </div>
+          <div style="display:flex;justify-content:flex-end">
+            <button type="button" class="btn btn-primary" data-action="close-modal">Entendido</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   // Delegación global de clics
   document.addEventListener('click', async e => {
     if (e.target && e.target.id === 'modal-bg') {
@@ -2710,6 +2904,30 @@
         case 'toggle-theme':
           toggleTheme();
           break;
+
+        case 'install-pwa': {
+          if (deferredInstallPrompt) {
+            deferredInstallPrompt.prompt();
+            const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+            if (choice && choice.outcome === 'accepted') {
+              deferredInstallPrompt = null;
+              showToast('Instalando Recorrido de Obra en tu dispositivo...');
+            }
+            renderTopbar();
+          } else {
+            openInstallPwaGuideModal();
+          }
+          break;
+        }
+
+        case 'set-stats-chart-mode': {
+          const nextMode = btn.dataset.mode === 'acumulado' ? 'acumulado' : 'ritmo';
+          if (ui.statsChartMode !== nextMode) {
+            ui.statsChartMode = nextMode;
+            renderMain();
+          }
+          break;
+        }
 
         case 'switch-tab': {
           const curIdx = TAB_ORDER.indexOf(Store.state.activeTab);
@@ -3512,6 +3730,11 @@
       renderMain();
       return;
     }
+    if (t.id === 'stats-actividad') {
+      ui.statsActividad = t.value;
+      renderMain();
+      return;
+    }
 
     // Controles reactivos en Configuración -> Nuevo Proyecto
     if (['np-num-torres', 'np-modo-torres', 'np-piso-ini', 'np-pisos', 'np-aptos-piso', 'np-consec-ini', 'np-modo-piso1'].includes(t.id)) {
@@ -3718,6 +3941,19 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, { passive: true });
+
+  // Capturar evento nativo de instalación PWA (Android / Chrome / Edge)
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    renderTopbar();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    renderTopbar();
+    showToast('App instalada en la pantalla de inicio.');
+  });
 
   // Suscribir vista al Store e iniciar
   Store.subscribe(render);

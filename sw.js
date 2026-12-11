@@ -1,4 +1,4 @@
-const CACHE_NAME = 'recorrido-obra-v9';
+const CACHE_NAME = 'recorrido-obra-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,9 @@ const ASSETS = [
   './js/api.js',
   './js/store.js',
   './js/app.js',
-  './manifest.json'
+  './manifest.json',
+  './icons/icon-192.png',
+  './icons/icon-512.png'
 ];
 
 self.addEventListener('install', event => {

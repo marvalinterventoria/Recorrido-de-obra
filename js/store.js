@@ -385,23 +385,29 @@
     // Tomar instantánea del lote actual
     const batch = state.pendingQueue.slice(0, 40);
     try {
-      // 1. Si hay fotos guardadas offline en IndexedDB, subirlas primero a Google Drive
+      // 1. Subir en paralelo cualquier foto en espera (reutilizando pre-subidas ya iniciadas)
+      const uploadTasks = [];
       for (const item of batch) {
         if (!Array.isArray(item.fotos) || !item.fotos.length) continue;
         for (let i = 0; i < item.fotos.length; i++) {
           const f = item.fotos[i];
           if (f && String(f.id || '').startsWith('OFFLINE_IMG_')) {
-            const rec = await window.ApiClient.getOfflinePhotoRecord(f.id);
-            if (rec && rec.payload) {
-              const up = await window.ApiClient.uploadPhoto(rec.payload);
-              if (up && up.photo) {
-                item.fotos[i] = up.photo;
-                await window.ApiClient.deleteOfflinePhotoRecord(f.id);
-                persistQueue();
-              }
-            }
+            uploadTasks.push(
+              (async () => {
+                const uploaded = window.ApiClient.resolveStagedPhotoToDrive
+                  ? await window.ApiClient.resolveStagedPhotoToDrive(f.id)
+                  : null;
+                if (uploaded) {
+                  item.fotos[i] = uploaded;
+                }
+              })()
+            );
           }
         }
+      }
+      if (uploadTasks.length > 0) {
+        await Promise.all(uploadTasks);
+        persistQueue();
       }
 
       // 2. Enviar lote de revisiones con los IDs/URLs definitivos de Drive
@@ -629,13 +635,16 @@
   }
 
   /**
-   * Obtiene todos los pendientes abiertos (y estadísticas por contratista) para filtros dados
+   * Obtiene todos los pendientes abiertos y estadísticas para proyecto, torre y actividad opcional
    */
-  function obtenerAnaliticaProyecto(proyectoId, filtroTorre = '') {
+  function obtenerAnaliticaProyecto(proyectoId, filtroTorre = '', filtroActividad = '') {
     const proy = getProyecto(proyectoId);
     if (!proy) return null;
 
-    const actividades = proy.actividades || [];
+    const todasActividades = proy.actividades || [];
+    const actividades = (filtroActividad && todasActividades.includes(filtroActividad))
+      ? [filtroActividad]
+      : todasActividades;
     const aptosProyecto = getAptos(proyectoId, filtroTorre, '', true);
     const { vigentes, porClave } = buildProjectIndex(proyectoId);
 
@@ -655,7 +664,7 @@
       return Object.assign({ piso: p }, calcularConteo(aptosP, actividades, vigentes));
     });
 
-    // Avance por Actividad (Cuellos de botella)
+    // Avance por Actividad (muestra todas o solo la filtrada)
     const porActividad = actividades.map(act => {
       return Object.assign({ actividad: act }, calcularConteo(aptosProyecto, [act], vigentes));
     });

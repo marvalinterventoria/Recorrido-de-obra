@@ -216,23 +216,74 @@
     } catch (e) {}
   }
 
+  // Caché en memoria de vistas previas locales para evitar re-descargar fotos recién tomadas
+  window.__RO_LOCAL_PHOTO_CACHE__ = window.__RO_LOCAL_PHOTO_CACHE__ || {};
+  const bgPhotoUploads = {};
+
+  /**
+   * Guarda la foto al instante (~15 ms) en IndexedDB para no bloquear el botón Guardar,
+   * e inicia en paralelo la pre-subida silenciosa a Google Drive en segundo plano.
+   */
+  async function stagePhotoFast(photoPayload) {
+    if (isLocalMode()) {
+      return localBackend('uploadPhoto', photoPayload);
+    }
+    const stagedPhoto = await saveOfflinePhoto(photoPayload);
+    window.__RO_LOCAL_PHOTO_CACHE__[stagedPhoto.id] = stagedPhoto.url;
+
+    // Iniciar subida anticipada en segundo plano sin bloquear al usuario
+    if (navigator.onLine !== false) {
+      startBackgroundUpload(stagedPhoto.id, photoPayload, stagedPhoto.url);
+    }
+    return { ok: true, staged: true, queuedOffline: navigator.onLine === false, photo: stagedPhoto };
+  }
+
+  function startBackgroundUpload(tempId, photoPayload, previewDataUrl) {
+    if (bgPhotoUploads[tempId]) return bgPhotoUploads[tempId];
+    const p = requestGas('uploadPhoto', photoPayload)
+      .then(async res => {
+        if (res && res.photo && res.photo.id) {
+          if (previewDataUrl) {
+            window.__RO_LOCAL_PHOTO_CACHE__[res.photo.id] = previewDataUrl;
+          }
+          await deleteOfflinePhotoRecord(tempId);
+          return res.photo;
+        }
+        throw new Error('Respuesta de foto incompleta');
+      })
+      .catch(err => {
+        delete bgPhotoUploads[tempId];
+        throw err;
+      });
+    // Evitar UnhandledPromiseRejection si aún no se consume desde flushQueue
+    p.catch(() => {});
+    bgPhotoUploads[tempId] = p;
+    return p;
+  }
+
+  /**
+   * Resuelve una foto temporal OFFLINE_IMG_... hacia su objeto definitivo de Google Drive,
+   * reutilizando la pre-subida en curso si ya había comenzado mientras el usuario escribía.
+   */
+  async function resolveStagedPhotoToDrive(tempId) {
+    if (bgPhotoUploads[tempId]) {
+      const donePhoto = await bgPhotoUploads[tempId];
+      delete bgPhotoUploads[tempId];
+      return donePhoto;
+    }
+    const rec = await getOfflinePhotoRecord(tempId);
+    if (!rec || !rec.payload) return null;
+    const donePhoto = await startBackgroundUpload(tempId, rec.payload, rec.dataUrl);
+    delete bgPhotoUploads[tempId];
+    return donePhoto;
+  }
+
   /**
    * Intenta subir la foto a Drive; si no hay señal o falla la red,
    * la guarda en IndexedDB para subirla automáticamente cuando regrese la conexión.
    */
   async function uploadOrQueuePhoto(photoPayload) {
-    if (!isLocalMode() && navigator.onLine === false) {
-      const offlinePhoto = await saveOfflinePhoto(photoPayload);
-      return { ok: true, queuedOffline: true, photo: offlinePhoto };
-    }
-    try {
-      const res = await requestGas('uploadPhoto', photoPayload);
-      return res;
-    } catch (err) {
-      if (err && err.code === 'UNAUTHORIZED') throw err;
-      const offlinePhoto = await saveOfflinePhoto(photoPayload);
-      return { ok: true, queuedOffline: true, photo: offlinePhoto };
-    }
+    return stagePhotoFast(photoPayload);
   }
 
   /* ==========================================================================
@@ -523,6 +574,8 @@
     saveReviews: items => requestGas('saveReviews', { payload: { items } }),
     uploadPhoto: photoPayload => requestGas('uploadPhoto', photoPayload),
     uploadOrQueuePhoto,
+    stagePhotoFast,
+    resolveStagedPhotoToDrive,
     getOfflinePhotoRecord,
     deleteOfflinePhotoRecord,
     getPhoto: fileId => requestGas('getPhoto', { fileId }),
