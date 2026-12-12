@@ -104,8 +104,9 @@
     } catch (e) {}
   }
 
-  function notify() {
-    listeners.forEach(fn => fn(state));
+  function notify(meta) {
+    const info = meta || {};
+    listeners.forEach(fn => fn(state, info));
   }
 
   function subscribe(fn) {
@@ -393,7 +394,7 @@
     isSyncing = true;
     state.syncStatus = 'syncing';
     state.syncError = '';
-    notify();
+    notify({ syncOnly: true });
 
     // Tomar instantánea del lote actual
     const batch = state.pendingQueue.slice(0, 40);
@@ -451,7 +452,7 @@
       state.syncError = '';
       inFlightQueueSeqs.clear();
       isSyncing = false;
-      notify();
+      notify({ syncOnly: true });
 
       if (state.pendingQueue.length > 0) {
         scheduleSync(250);
@@ -464,8 +465,10 @@
       if (err.code === 'UNAUTHORIZED') {
         state.editMode = false;
         window.ApiClient.clearAuth();
+        notify();
+      } else {
+        notify({ syncOnly: true });
       }
-      notify();
     }
   }
 

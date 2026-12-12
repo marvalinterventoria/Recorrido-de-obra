@@ -182,9 +182,48 @@
   }
 
   /* ==========================================================================
+   * INPUTS DE CÁMARA Y GALERÍA PERSISTENTES (Fuera de #app-main para que ningún
+   * redibujado en segundo plano desconecte la foto tomada en la cámara nativa)
+   * ========================================================================== */
+  function getPersistentPhotoInput(kind) {
+    const id = kind === 'camera' ? 'ro-persistent-camera' : 'ro-persistent-gallery';
+    let inp = document.getElementById(id);
+    if (!inp) {
+      inp = document.createElement('input');
+      inp.type = 'file';
+      inp.id = id;
+      inp.accept = 'image/*';
+      inp.hidden = true;
+      if (kind === 'camera') {
+        inp.setAttribute('capture', 'environment');
+      } else {
+        inp.multiple = true;
+      }
+      document.body.appendChild(inp);
+    }
+    return inp;
+  }
+
+  /* ==========================================================================
    * RENDER PRINCIPAL REACTIVO
    * ========================================================================== */
-  function render() {
+  function render(st, meta) {
+    const isBackgroundSync = Boolean(meta && meta.syncOnly);
+    const activeEl = document.activeElement;
+    const isEditingField = Boolean(
+      activeEl &&
+      activeEl.closest &&
+      activeEl.closest('#app-main input, #app-main textarea, #app-main select')
+    );
+
+    // Si solo cambió el estado de sincronización en segundo plano y el usuario tiene abierto
+    // el cajón de nota/foto o está escribiendo, actualizar solo barra superior sin tocar #app-main
+    if (isBackgroundSync && (Boolean(ui.openDrawerAct) || isEditingField)) {
+      renderTopbar();
+      renderNavTabs();
+      return;
+    }
+
     photoGroups = {};
     photoGroupSeq = 0;
     renderTopbar();
@@ -965,14 +1004,12 @@
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
           <div>
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
-              <label class="btn btn-sm" style="cursor:pointer">
+              <button type="button" class="btn btn-sm" data-action="trigger-camera" ${d.uploadingPhoto ? 'disabled' : ''}>
                 📷 Cámara
-                <input type="file" accept="image/*" capture="environment" id="drawer-camera-input" hidden ${d.uploadingPhoto ? 'disabled' : ''}>
-              </label>
-              <label class="btn btn-sm" style="cursor:pointer">
+              </button>
+              <button type="button" class="btn btn-sm" data-action="trigger-gallery" ${d.uploadingPhoto ? 'disabled' : ''}>
                 🖼️ Galería
-                <input type="file" accept="image/*" multiple id="drawer-gallery-input" hidden ${d.uploadingPhoto ? 'disabled' : ''}>
-              </label>
+              </button>
               <span style="font-size:11.5px;color:var(--muted)">
                 ${d.uploadingPhoto ? esc(d.uploadProgressText || 'Procesando...') : `${d.fotos.length} foto(s) (toca ✏️ para señalar detalle)`}
               </span>
@@ -3810,6 +3847,21 @@
           renderMain();
           break;
 
+        case 'trigger-camera':
+        case 'trigger-gallery': {
+          if (ui.drawerDraft.uploadingPhoto) break;
+          // Preservar texto o fecha escritos hasta el momento
+          const comEl = document.getElementById('drawer-comentario');
+          if (comEl) ui.drawerDraft.comentario = comEl.value;
+          const fcEl = document.getElementById('drawer-compromiso');
+          if (fcEl) ui.drawerDraft.fechaCompromiso = fcEl.value;
+
+          const inp = getPersistentPhotoInput(action === 'trigger-camera' ? 'camera' : 'gallery');
+          inp.value = '';
+          inp.click();
+          break;
+        }
+
         case 'remove-drawer-photo': {
           e.stopPropagation();
           const idx = Number(btn.dataset.idx);
@@ -4291,8 +4343,14 @@
       return;
     }
 
-    if ((t.id === 'drawer-camera-input' || t.id === 'drawer-gallery-input') && t.files && t.files.length) {
+    if ((t.id === 'ro-persistent-camera' || t.id === 'ro-persistent-gallery' ||
+         t.id === 'drawer-camera-input' || t.id === 'drawer-gallery-input') && t.files && t.files.length) {
+      if (!ui.openDrawerAct) {
+        t.value = '';
+        return;
+      }
       const files = [...t.files];
+      t.value = '';
       const maxAllowed = (window.APP_CONFIG && window.APP_CONFIG.MAX_PHOTOS_PER_REVIEW) || 20;
       const availableSlots = maxAllowed - ui.drawerDraft.fotos.length;
       if (availableSlots <= 0) {
