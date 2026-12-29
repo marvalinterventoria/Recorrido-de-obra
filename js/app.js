@@ -2034,26 +2034,68 @@
     `;
   }
 
+  function extractAptoSerie(aptoStr, pisoStr) {
+    const a = String(aptoStr == null ? '' : aptoStr).trim();
+    const p = String(pisoStr == null ? '' : pisoStr).trim();
+    if (!a) return '';
+    if (p && a.length > p.length && a.startsWith(p)) {
+      const rest = a.substring(p.length).replace(/^[\s\-_]+/, '');
+      if (rest) return rest;
+    }
+    return a;
+  }
+
+  function matrixIconHtml(estadoKey) {
+    if (estadoKey === 'Realizado') {
+      return '<svg class="mx-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-label="Realizado"><polyline points="4 10.5 8.2 14.7 16 6"/></svg>';
+    }
+    if (estadoKey === 'Pendiente') {
+      return '<svg class="mx-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-label="Pendiente"><path d="M10 3.1L17.6 16.4H2.4L10 3.1Z"/><line x1="10" y1="8.2" x2="10" y2="11.7"/><circle cx="10" cy="14.2" r="0.75" fill="currentColor" stroke="none"/></svg>';
+    }
+    if (estadoKey === 'Vencido') {
+      return '<svg class="mx-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" aria-label="Vencido"><line x1="5.3" y1="5.3" x2="14.7" y2="14.7"/><line x1="14.7" y1="5.3" x2="5.3" y2="14.7"/></svg>';
+    }
+    if (estadoKey === 'N/A') {
+      return '<span class="mx-na-lbl">N/A</span>';
+    }
+    return '<span class="mx-dash-lbl">–</span>';
+  }
+
   function renderMatrizTorreCard(proy, torreMatriz, torres, pisosMatriz, vigentes, actsFiltradas) {
     const actsBase = (actsFiltradas && actsFiltradas.length) ? actsFiltradas : (proy.actividades || []);
     const aptosPorPiso = {};
+    const aptoActivoPorPisoSerie = {};
     const todosAptosTorre = [];
+    const seriesSet = new Set();
+
+    // Incluir series de todas las unidades de la torre (activas e inactivas) para conservar la
+    // alineación exacta de columnas cuando en Piso 1 se descartaron apartamentos (locales/zonas comunes)
+    Store.state.unidades.forEach(u => {
+      if (u.proyectoId === proy.id && u.torre === torreMatriz) {
+        const s = extractAptoSerie(u.apto, u.piso);
+        if (s) seriesSet.add(s);
+      }
+    });
+
     pisosMatriz.forEach(piso => {
       const lista = Store.getAptos(proy.id, torreMatriz, piso, true);
       aptosPorPiso[piso] = lista;
-      todosAptosTorre.push(...lista);
+      lista.forEach(u => {
+        todosAptosTorre.push(u);
+        const s = extractAptoSerie(u.apto, piso);
+        if (s) {
+          seriesSet.add(s);
+          aptoActivoPorPisoSerie[piso + '|' + s] = u;
+        }
+      });
     });
 
-    // Condicionar columnas y pisos a aquellos que ya tengan al menos 1 registro vigente
+    const series = [...seriesSet].sort(Store.cmpNatural);
+
+    // Actividades a mostrar: solo las que ya tengan al menos 1 apto revisado (salvo switch 0%)
     const acts = ui.statsMostrarVacios
       ? actsBase
       : actsBase.filter(act => todosAptosTorre.some(a => Boolean(vigentes[a.id + '|' + act])));
-
-    const pisosVisibles = ui.statsMostrarVacios
-      ? pisosMatriz
-      : pisosMatriz.filter(piso =>
-          (aptosPorPiso[piso] || []).some(a => actsBase.some(act => Boolean(vigentes[a.id + '|' + act])))
-        );
 
     const cellStyle = estadoKey => {
       if (estadoKey === 'Realizado') return 'background:var(--ok-bg);color:var(--ok-text)';
@@ -2069,13 +2111,13 @@
       </select>
     ` : '';
 
-    if (!pisosVisibles.length || !acts.length) {
+    if (!pisosMatriz.length || !acts.length || !series.length) {
       if (!torreSelectorHtml) return '';
       return `
         <div class="card">
           <div class="card-header">
             <div>
-              <h3 class="card-title">Matriz de Estado por Apartamento · ${esc(torreMatriz)}</h3>
+              <h3 class="card-title">Matrices de Estado por Actividad · ${esc(torreMatriz)}</h3>
               <div style="font-size:12px;color:var(--muted)">Esta torre aún no tiene apartamentos revisados en la selección actual.</div>
             </div>
             ${torreSelectorHtml}
@@ -2084,60 +2126,96 @@
       `;
     }
 
+    // Detectar si en las matrices visibles aparecerá alguna celda descartada (ej. locales en Piso 1)
+    let hayCeldasDescartadas = false;
+    const matricesData = acts.map(act => {
+      const pisosAct = ui.statsMostrarVacios
+        ? pisosMatriz
+        : pisosMatriz.filter(piso =>
+            (aptosPorPiso[piso] || []).some(a => Boolean(vigentes[a.id + '|' + act]))
+          );
+      pisosAct.forEach(piso => {
+        series.forEach(s => {
+          if (!aptoActivoPorPisoSerie[piso + '|' + s]) hayCeldasDescartadas = true;
+        });
+      });
+      const cntTorreAct = Store.calcularConteo(todosAptosTorre, [act], vigentes);
+      return { act, pisosAct, cntTorreAct };
+    }).filter(m => m.pisosAct.length > 0);
+
+    const gridColsClass = (matricesData.length === 1 || series.length > 6) ? 'is-single' : '';
+
     return `
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Matriz de Estado por Apartamento · ${esc(torreMatriz)}</h3>
-            <div style="font-size:12px;color:var(--muted)">Haz clic en cualquier apartamento o celda para ir directo a revisarlo.</div>
+            <h3 class="card-title">Matrices de Estado por Actividad · ${esc(torreMatriz)}</h3>
+            <div style="font-size:12px;color:var(--muted)">Filas = Pisos · Columnas = Serie de Apto. Toca cualquier celda para ver su detalle flotante.</div>
           </div>
           ${torreSelectorHtml}
         </div>
 
-        ${pisosVisibles.map(piso => {
-          const aptosP = aptosPorPiso[piso] || [];
-          // El avance del piso se calcula sobre actsBase para reflejar el avance real del piso
-          const cnt = Store.calcularConteo(aptosP, actsBase, vigentes);
-          return `
-            <div style="margin-bottom:14px">
-              <div style="background:var(--primary-soft);padding:6px 10px;border-left:4px solid var(--primary);display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px">
-                <strong>Piso ${esc(piso)}</strong>
-                <span>Avance: <b>${cnt.pct}%</b></span>
-              </div>
-              <div class="table-scroll">
-                <table class="data-table matrix-table">
-                  <thead>
-                    <tr>
-                      <th width="9%">Apto</th>
-                      ${acts.map(a => `<th>${esc(a)}</th>`).join('')}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${aptosP.map(a => `
+        <!-- Leyenda compacta de íconos y colores -->
+        <div class="mx-legend-bar">
+          <span class="mx-leg-pill" style="background:var(--ok-bg);color:var(--ok-text)">${matrixIconHtml('Realizado')} Realizado</span>
+          <span class="mx-leg-pill" style="background:var(--pend-bg);color:var(--pend-text)">${matrixIconHtml('Pendiente')} Pendiente</span>
+          <span class="mx-leg-pill" style="background:var(--venc-bg);color:var(--venc-text)">${matrixIconHtml('Vencido')} Vencido</span>
+          <span class="mx-leg-pill" style="background:var(--na-bg);color:var(--na-text)">${matrixIconHtml('N/A')} No aplica</span>
+          <span class="mx-leg-pill" style="background:var(--mx-empty-bg);color:var(--muted);border:1px solid var(--border)">${matrixIconHtml('')} Sin revisar</span>
+          ${hayCeldasDescartadas ? `<span class="mx-leg-pill mx-leg-disabled">Descartado / No vivienda</span>` : ''}
+        </div>
+
+        <div class="act-matrices-grid ${gridColsClass}">
+          ${matricesData.map(({ act, pisosAct, cntTorreAct }) => {
+            const aplicablesTorre = cntTorreAct.total - cntTorreAct.na;
+            return `
+              <div class="act-mx-card">
+                <div class="act-mx-head">
+                  <strong>${esc(act)}</strong>
+                  <span>Avance: <b>${cntTorreAct.pct}%</b> <small style="color:var(--muted)">(${cntTorreAct.realizado}/${aplicablesTorre})</small></span>
+                </div>
+                <div class="table-scroll">
+                  <table class="data-table matrix-table act-serie-matrix">
+                    <thead>
                       <tr>
-                        <td class="mx-cell" style="background:var(--primary-soft);color:var(--primary-dark)"
-                          data-action="go-to-apto-from-list" data-torre="${esc(torreMatriz)}" data-piso="${esc(piso)}" data-apto="${esc(a.id)}">
-                          ${esc(a.apto)}
-                        </td>
-                        ${acts.map(act => {
-                          const d = vigentes[a.id + '|' + act];
-                          const k = !d ? '' : (Store.isVencido(d) ? 'Vencido' : d.estado);
-                          return `
-                            <td class="mx-cell" style="${cellStyle(k)}"
-                              data-action="go-to-apto-from-list" data-torre="${esc(torreMatriz)}" data-piso="${esc(piso)}" data-apto="${esc(a.id)}"
-                              title="Apto ${esc(a.apto)} · ${esc(act)}: ${esc(k || 'Sin revisar')}">
-                              ${!d ? '–' : esc(k)}
-                            </td>
-                          `;
-                        }).join('')}
+                        <th class="mx-th-piso">Piso / Apto</th>
+                        ${series.map(s => `<th>${esc(s)}</th>`).join('')}
+                        <th class="mx-th-pct">%</th>
                       </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      ${pisosAct.map(piso => {
+                        const aptosP = aptosPorPiso[piso] || [];
+                        const cntPiso = Store.calcularConteo(aptosP, [act], vigentes);
+                        return `
+                          <tr>
+                            <td class="mx-piso-col">${esc(piso)}</td>
+                            ${series.map(s => {
+                              const u = aptoActivoPorPisoSerie[piso + '|' + s];
+                              if (!u) {
+                                return `<td class="mx-cell-disabled" title="Piso ${esc(piso)} · Serie ${esc(s)}: Descartado / No vivienda"></td>`;
+                              }
+                              const d = vigentes[u.id + '|' + act];
+                              const k = !d ? '' : (Store.isVencido(d) ? 'Vencido' : d.estado);
+                              return `
+                                <td class="mx-cell" style="${cellStyle(k)}"
+                                  data-action="open-matrix-cell" data-apto="${esc(u.id)}" data-act="${esc(act)}"
+                                  title="Apto ${esc(u.apto)} · ${esc(act)}: ${esc(k || 'Sin revisar')}">
+                                  ${matrixIconHtml(k)}
+                                </td>
+                              `;
+                            }).join('')}
+                            <td class="mx-pct-col">${cntPiso.pct}%</td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          `;
-        }).join('')}
+            `;
+          }).join('')}
+        </div>
       </div>
     `;
   }
@@ -3189,6 +3267,116 @@
     `;
   }
 
+  function openMatrixCellModal(aptoId, actividad) {
+    const st = Store.state;
+    const aptoObj = st.unidades.find(u => u.id === aptoId);
+    if (!aptoObj) return;
+    const proy = Store.getProyecto(aptoObj.proyectoId);
+    const { vigentes, porClave } = Store.buildProjectIndex(aptoObj.proyectoId);
+    const key = aptoId + '|' + actividad;
+    const vig = vigentes[key] || null;
+    const regs = porClave[key] || [];
+    const hist = Store.analizarHistorialClave(regs);
+    const contratistasAsig = proy ? Store.getContratistasActividad(proy, aptoObj.torre, actividad) : [];
+
+    const venc = vig ? Store.isVencido(vig) : false;
+    const atraso = venc ? Store.diasAtraso(vig) : 0;
+    const estadoClave = !vig ? 'Sin' : (venc ? 'Vencido' : (vig.estado === 'N/A' ? 'NA' : vig.estado));
+    const estadoTexto = !vig
+      ? 'Sin revisar'
+      : (venc ? `Vencido (${atraso} d de atraso)` : vig.estado);
+    const contrMostrar = (vig && vig.contratista)
+      ? vig.contratista
+      : (contratistasAsig.length ? contratistasAsig.join(', ') : 'Sin asignar');
+
+    const historialPrevio = (hist && hist.registros.length > 1)
+      ? hist.registros.slice(0, hist.registros.length - 1).reverse()
+      : [];
+
+    document.getElementById('modal-root').innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="modal-card" style="max-width:520px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px">
+            <div>
+              <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:var(--muted)">
+                ${esc(aptoObj.proyecto)} · ${esc(aptoObj.torre)} · Piso ${esc(aptoObj.piso)}
+              </div>
+              <h3 style="margin:2px 0 0;color:var(--primary-dark);font-size:17px">
+                Apto ${esc(aptoObj.apto)} · ${esc(actividad)}
+              </h3>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="close-modal">✕ Cerrar</button>
+          </div>
+
+          <!-- Tarjeta de Estado Vigente -->
+          <div style="border:1px solid var(--border);border-radius:14px;padding:12px;background:var(--glass-sub);margin-bottom:12px">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+              <span class="st-pill ${estadoClave}" style="font-size:12.5px;padding:4px 11px">${esc(estadoTexto)}</span>
+              ${vig ? `<span style="font-size:12px;color:var(--muted)">Últ. revisión: <b>${esc(formatDisplayDate(vig.fechaHora, true))}</b></span>` : ''}
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:6px 12px;font-size:12.5px;color:var(--text)">
+              <div><span style="color:var(--muted)">Contratista:</span> <b>${esc(contrMostrar)}</b></div>
+              ${vig ? `<div><span style="color:var(--muted)">Inspector:</span> <b>${esc(vig.inspector || '—')}</b></div>` : ''}
+              ${vig && vig.fechaCompromiso ? `<div><span style="color:var(--muted)">Compromiso:</span> <b>${esc(formatDisplayDate(vig.fechaCompromiso))}</b></div>` : ''}
+              ${hist && hist.diasAbierto !== null && vig && vig.estado === 'Pendiente' ? `<div><span style="color:var(--muted)">Tiempo abierto:</span> <b>${hist.diasAbierto} día(s)</b></div>` : ''}
+            </div>
+
+            ${vig ? (
+              vig.comentario
+                ? `<div class="comment-bubble" style="margin-top:9px">${esc(vig.comentario).replace(/\n/g, '<br>')}</div>`
+                : `<div style="margin-top:8px;font-size:12px;color:var(--muted);font-style:italic">Sin comentario registrado.</div>`
+            ) : `
+              <div style="margin-top:8px;font-size:12.5px;color:var(--muted)">
+                Esta actividad aún no ha sido calificada en el Apto ${esc(aptoObj.apto)}.
+              </div>
+            `}
+
+            ${vig && vig.fotos && vig.fotos.length ? renderPhotoThumbs(vig.fotos, false) : ''}
+          </div>
+
+          ${historialPrevio.length ? `
+            <div style="margin-bottom:12px">
+              <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:6px">
+                Historial anterior (${historialPrevio.length})
+              </div>
+              <div style="display:flex;flex-direction:column;gap:7px;max-height:210px;overflow-y:auto;padding-right:2px">
+                ${historialPrevio.map(r => {
+                  const k = r.estado === 'N/A' ? 'NA' : (r.estado === 'Sin revisar' ? 'Sin' : r.estado);
+                  const lbl = k === 'NA' ? 'N/A' : (k === 'Sin' ? 'Desmarcado (Sin revisar)' : k);
+                  return `
+                    <div style="border:1px solid var(--border);border-radius:11px;padding:8px 10px;background:var(--glass-input);font-size:12px">
+                      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px">
+                        <div>
+                          <span class="st-pill ${k}">${esc(lbl)}</span>
+                          ${r.notaCiclo ? `<span style="color:var(--ok-text);margin-left:5px;font-weight:600">· ${esc(r.notaCiclo)}</span>` : ''}
+                        </div>
+                        <span style="color:var(--muted)">${esc(formatDisplayDate(r.fechaHora, true))}</span>
+                      </div>
+                      <div style="color:var(--muted);margin-top:3px">
+                        Inspector: <b>${esc(r.inspector || '—')}</b>${r.contratista ? ` · Contratista: <b>${esc(r.contratista)}</b>` : ''}
+                      </div>
+                      ${r.comentario ? `<div style="margin-top:4px;color:var(--text)">${esc(r.comentario).replace(/\n/g, '<br>')}</div>` : ''}
+                      ${renderPhotoThumbs(r.fotos, false)}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-sm" data-action="jump-from-modal-to-apto"
+              data-torre="${esc(aptoObj.torre)}" data-piso="${esc(aptoObj.piso)}" data-apto="${esc(aptoObj.id)}">
+              Ir al apto en Recorrido →
+            </button>
+            <button type="button" class="btn btn-primary" data-action="close-modal">Volver a la matriz</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function openHistoryModal(aptoId, actividad) {
     const st = Store.state;
     const aptoObj = st.unidades.find(u => u.id === aptoId);
@@ -4014,6 +4202,21 @@
           showToast(`${items.length} actividades marcadas como Pendiente.`);
           break;
         }
+
+        case 'open-matrix-cell':
+          openMatrixCellModal(btn.dataset.apto, btn.dataset.act);
+          break;
+
+        case 'jump-from-modal-to-apto':
+          closeModal();
+          Store.setSelection({
+            activeTab: 'recorrido',
+            torre: btn.dataset.torre,
+            piso: btn.dataset.piso,
+            aptoId: btn.dataset.apto
+          });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          break;
 
         case 'open-history':
           openHistoryModal(btn.dataset.apto, btn.dataset.act);

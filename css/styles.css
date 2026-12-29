@@ -1713,6 +1713,7 @@ table.data-table td {
 table.matrix-table th,
 table.matrix-table td {
   text-align: center;
+  vertical-align: middle;
   padding: 6px 5px;
   font-size: 12px;
   border: 1px solid var(--glass-stroke);
@@ -1720,11 +1721,141 @@ table.matrix-table td {
 
 table.matrix-table td.mx-cell {
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 700;
+  transition: transform 0.08s ease, filter 0.12s ease;
 }
 
 table.matrix-table td.mx-cell:hover {
   outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  filter: brightness(0.97);
+}
+
+table.matrix-table td.mx-cell:active {
+  transform: scale(0.95);
+}
+
+/* Matrices por Actividad (Filas = Pisos × Columnas = Series 01, 02...) */
+.mx-legend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.mx-leg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3.5px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.mx-leg-disabled {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--glass-sub),
+    var(--glass-sub) 4px,
+    var(--border) 4px,
+    var(--border) 6px
+  );
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.act-matrices-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.act-matrices-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 620px;
+}
+
+.act-mx-card {
+  background: var(--glass-sub);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.act-mx-head {
+  background: var(--primary-soft);
+  border-left: 4px solid var(--primary);
+  padding: 7px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--primary-dark);
+}
+
+table.act-serie-matrix th.mx-th-piso {
+  width: 22%;
+  white-space: nowrap;
+}
+
+table.act-serie-matrix th.mx-th-pct {
+  width: 14%;
+}
+
+table.act-serie-matrix td.mx-piso-col {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  font-weight: 800;
+  font-size: 12.5px;
+}
+
+table.act-serie-matrix td.mx-pct-col {
+  background: var(--glass-sub);
+  color: var(--primary-dark);
+  font-weight: 700;
+  font-size: 11.5px;
+}
+
+table.act-serie-matrix td.mx-cell-disabled {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--glass-sub),
+    var(--glass-sub) 4px,
+    var(--border) 4px,
+    var(--border) 6px
+  );
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.mx-ico {
+  width: 15px;
+  height: 15px;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.mx-na-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+}
+
+.mx-dash-lbl {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+@media (max-width: 768px) {
+  .act-matrices-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
 }
 
 /* Modales */
