@@ -361,6 +361,12 @@ button, input, select, textarea {
   padding: 14px;
 }
 
+@media (min-width: 1100px) {
+  .container {
+    max-width: min(96vw, 1440px);
+  }
+}
+
 @keyframes slideFromRight {
   from { opacity: 0.55; transform: translateX(26px); }
   to   { opacity: 1; transform: translateX(0); }
@@ -1771,11 +1777,13 @@ table.matrix-table td.mx-cell:active {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   align-items: start;
+  width: 100%;
 }
 
 .act-matrices-grid.is-single {
   grid-template-columns: minmax(0, 1fr);
-  max-width: 620px;
+  width: 100%;
+  max-width: 100%;
 }
 
 .act-mx-card {
@@ -1784,6 +1792,7 @@ table.matrix-table td.mx-cell:active {
   border-radius: var(--radius-sm);
   overflow: hidden;
   min-width: 0;
+  width: 100%;
 }
 
 .act-mx-head {
@@ -1798,13 +1807,26 @@ table.matrix-table td.mx-cell:active {
   color: var(--primary-dark);
 }
 
+table.act-serie-matrix {
+  width: 100%;
+  table-layout: fixed;
+}
+
+table.act-serie-matrix th,
+table.act-serie-matrix td {
+  padding: 6px 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 table.act-serie-matrix th.mx-th-piso {
-  width: 22%;
+  width: 82px;
   white-space: nowrap;
+  font-size: 10.5px;
 }
 
 table.act-serie-matrix th.mx-th-pct {
-  width: 14%;
+  width: 50px;
 }
 
 table.act-serie-matrix td.mx-piso-col {

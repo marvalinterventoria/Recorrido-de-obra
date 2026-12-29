@@ -2144,6 +2144,9 @@
     }).filter(m => m.pisosAct.length > 0);
 
     const gridColsClass = (matricesData.length === 1 || series.length > 6) ? 'is-single' : '';
+    // Ancho mínimo dinámico: permite que en escritorio las celdas se auto-ajusten ocupando el 100% sin scroll,
+    // activando desplazamiento horizontal únicamente si hubiese una cantidad inmensa de columnas (>35-40 series)
+    const minTablePx = 132 + (series.length * 32);
 
     return `
       <div class="card">
@@ -2175,7 +2178,7 @@
                   <span>Avance: <b>${cntTorreAct.pct}%</b> <small style="color:var(--muted)">(${cntTorreAct.realizado}/${aplicablesTorre})</small></span>
                 </div>
                 <div class="table-scroll">
-                  <table class="data-table matrix-table act-serie-matrix">
+                  <table class="data-table matrix-table act-serie-matrix" style="min-width:${minTablePx}px">
                     <thead>
                       <tr>
                         <th class="mx-th-piso">Piso / Apto</th>
